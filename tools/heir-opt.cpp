@@ -126,6 +126,7 @@
 #include "lib/Transforms/GenerateParam/GenerateParam.h"
 #include "lib/Transforms/Halo/Passes.h"
 #include "lib/Transforms/ILPBootstrapPlacement/ILPBootstrapPlacement.h"
+#include "lib/Transforms/ImportUserAnnotations/ImportUserAnnotations.h"
 #include "lib/Transforms/InlineActivations/InlineActivations.h"
 #include "lib/Transforms/LayoutOptimization/InterfaceImpl.h"
 #include "lib/Transforms/LayoutOptimization/LayoutOptimization.h"
@@ -476,6 +477,7 @@ int main(int argc, char** argv) {
   registerTensorLinalgToAffineLoops();
   registerShapeInferencePasses();
   registerSoftmaxToCgfSoftmaxPasses();
+  registerImportUserAnnotationsPasses();
   registerInlineActivationsPass();
   registerSplitPreprocessingPass();
   // Register the Yosys optimizer pipeline.

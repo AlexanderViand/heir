@@ -145,6 +145,7 @@ cc_library(
         "@heir//lib/Transforms/GatherZeroEncryptions",
         "@heir//lib/Transforms/GenerateParam",
         "@heir//lib/Transforms/ILPBootstrapPlacement",
+        "@heir//lib/Transforms/ImportUserAnnotations",
         "@heir//lib/Transforms/InlineActivations",
         "@heir//lib/Transforms/LayoutOptimization",
         "@heir//lib/Transforms/LayoutPropagation",
