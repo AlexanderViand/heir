@@ -235,14 +235,106 @@ LogicalResult MaxPoolOp::verify() {
                             getValueBound().convertToDouble());
 }
 
+// The level and the level drop of a prepared 1-D or 2-D max pool.
+struct PreparedLevels {
+  int64_t level;
+  int64_t levelsToDrop;
+};
+
+static PreparedLevels getPreparedLevels(Type type) {
+  if (auto pool = dyn_cast<PreparedMaxPool2dType>(type))
+    return {pool.getLevel(), pool.getLevelsToDrop()};
+  auto pool = cast<PreparedMaxPoolType>(type);
+  return {pool.getLevel(), pool.getLevelsToDrop()};
+}
+
+static LogicalResult verifyPreparedLevels(Operation* op, Type type) {
+  PreparedLevels levels = getPreparedLevels(type);
+  if (levels.levelsToDrop < 0 || levels.levelsToDrop > levels.level)
+    return op->emitOpError("levels_to_drop must lie in [0, ")
+           << levels.level << "], but got " << levels.levelsToDrop;
+  return success();
+}
+
 LogicalResult PrepareMaxPoolOp::verify() {
-  PreparedMaxPoolType type = getPrepared().getType();
-  if (type.getLevelsToDrop() < 0 || type.getLevelsToDrop() > type.getLevel())
-    return emitOpError("levels_to_drop must lie in [0, ")
-           << type.getLevel() << "], but got " << type.getLevelsToDrop();
+  if (failed(verifyPreparedLevels(*this, getPrepared().getType())))
+    return failure();
   return verifyMaxPoolShape(*this, getNumSlots(), getInputLength(),
                             getWindowSize(), getStride(), getDilation(),
                             getValueBound().convertToDouble());
+}
+
+// The attributes of a 2-D max pool: the checks of Cyclops'
+// ValidateMaxPool2dConfig for the dense layout (gap 1) and compact output.
+static LogicalResult verifyMaxPool2dShape(Operation* op,
+                                          const MaxPool2dShape& shape) {
+  if (!isPowerOfTwo(shape.numSlots))
+    return op->emitOpError("num_slots must be a power of two, but got ")
+           << shape.numSlots;
+  if (shape.channels < 1 || shape.height < 1 || shape.width < 1)
+    return op->emitOpError("channels, height and width must be at least 1");
+  if (shape.kernelHeight < 1 || shape.kernelWidth < 1 || shape.stride < 1 ||
+      shape.dilation < 1 || shape.padding < 0)
+    return op->emitOpError(
+        "kernel_height, kernel_width, stride and dilation must be at least 1, "
+        "and padding at least 0");
+  // Cyclops takes these fields as int.
+  constexpr int64_t kMaxInt = std::numeric_limits<int32_t>::max();
+  for (int64_t value : {shape.numSlots, shape.channels, shape.height,
+                        shape.width, shape.kernelHeight, shape.kernelWidth,
+                        shape.stride, shape.padding, shape.dilation})
+    if (value > kMaxInt)
+      return op->emitOpError("the shape attributes must fit a 32-bit integer");
+  if (shape.getOutputHeight() < 1 || shape.getOutputWidth() < 1)
+    return op->emitOpError("the kernel is larger than the padded image");
+  // The input and the output must each fit the ciphertext.
+  if (shape.channels * shape.height * shape.width > shape.numSlots ||
+      shape.channels * shape.getOutputHeight() * shape.getOutputWidth() >
+          shape.numSlots)
+    return op->emitOpError("the input and the output must fit num_slots (")
+           << shape.numSlots << ")";
+  // A window of only padding would give the padding value, not PyTorch's -inf.
+  // The output fits num_slots, so this check visits few windows.
+  if (!shape.everyWindowReadsImage())
+    return op->emitOpError(
+        "each window must read at least one value of the image");
+  if (!std::isfinite(shape.valueBound) || !(shape.valueBound > 0.0))
+    return op->emitOpError("value_bound must be positive and finite, but got ")
+           << shape.valueBound;
+  return success();
+}
+
+template <typename OpTy>
+static MaxPool2dShape getMaxPool2dShape(OpTy op) {
+  return MaxPool2dShape{static_cast<int64_t>(op.getNumSlots()),
+                        static_cast<int64_t>(op.getChannels()),
+                        static_cast<int64_t>(op.getHeight()),
+                        static_cast<int64_t>(op.getWidth()),
+                        static_cast<int64_t>(op.getKernelHeight()),
+                        static_cast<int64_t>(op.getKernelWidth()),
+                        static_cast<int64_t>(op.getStride()),
+                        static_cast<int64_t>(op.getPadding()),
+                        static_cast<int64_t>(op.getDilation()),
+                        op.getValueBound().convertToDouble()};
+}
+
+MaxPool2dShape MaxPool2dOp::getShape() { return getMaxPool2dShape(*this); }
+
+MaxPool2dShape PrepareMaxPool2dOp::getShape() {
+  return getMaxPool2dShape(*this);
+}
+
+LogicalResult MaxPool2dOp::verify() {
+  if (failed(verifyMaxPoolOperands(*this, getInput().getType(),
+                                   getOutput().getType(), getNumSlots())))
+    return failure();
+  return verifyMaxPool2dShape(*this, getShape());
+}
+
+LogicalResult PrepareMaxPool2dOp::verify() {
+  if (failed(verifyPreparedLevels(*this, getPrepared().getType())))
+    return failure();
+  return verifyMaxPool2dShape(*this, getShape());
 }
 
 // The level of an LWE ciphertext, or of the ciphertexts of a tensor.
@@ -256,23 +348,23 @@ LogicalResult ApplyMaxPoolOp::verify() {
   if (failed(verifyMaxPoolOperands(*this, getInput().getType(),
                                    getOutput().getType(), std::nullopt)))
     return failure();
-  PreparedMaxPoolType type = getPrepared().getType();
+  PreparedLevels type = getPreparedLevels(getPrepared().getType());
   std::optional<int64_t> inputLevel = getMaxPoolLevel(getInput().getType());
-  if (inputLevel && *inputLevel != type.getLevel())
+  if (inputLevel && *inputLevel != type.level)
     return emitOpError("input level (")
            << *inputLevel << ") does not match the prepared level ("
-           << type.getLevel() << ")";
+           << type.level << ")";
   std::optional<int64_t> outputLevel = getMaxPoolLevel(getOutput().getType());
-  int64_t expectedOutputLevel = type.getLevel() - type.getLevelsToDrop();
+  int64_t expectedOutputLevel = type.level - type.levelsToDrop;
   if (outputLevel && *outputLevel != expectedOutputLevel)
     return emitOpError("the prepared pool drops ")
-           << type.getLevelsToDrop() << " levels; expected output level "
+           << type.levelsToDrop << " levels; expected output level "
            << expectedOutputLevel << " but got " << *outputLevel;
   return success();
 }
 
 int ApplyMaxPoolOp::getLevelsToDrop() {
-  return getPrepared().getType().getLevelsToDrop();
+  return getPreparedLevels(getPrepared().getType()).levelsToDrop;
 }
 
 ::llvm::SmallVector<::mlir::OpOperand*> ApplyMaxPoolOp::getOperandsToReduce(

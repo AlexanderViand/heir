@@ -173,7 +173,8 @@ LogicalResult ModReduceBefore<Op>::matchAndRewrite(
   for (auto operand : secretOperandValues) {
     if (auto defOp = operand.getDefiningOp()) {
       // These kernels return a rescaled result.
-      if (isa<kernel::EvalChebyshevOp, kernel::MaxPoolOp>(defOp)) {
+      if (isa<kernel::EvalChebyshevOp, kernel::MaxPoolOp, kernel::MaxPool2dOp>(
+              defOp)) {
         LLVM_DEBUG(llvm::dbgs()
                    << "ModReduceBefore: skipping operand defined by "
                    << defOp->getName() << "\n");
@@ -468,6 +469,7 @@ template struct UseInitOpForPlaintextOperand<arith::MulFOp>;
 template struct UseInitOpForPlaintextOperand<arith::SubFOp>;
 template struct ModReduceBefore<kernel::EvalChebyshevOp>;
 template struct ModReduceBefore<kernel::MaxPoolOp>;
+template struct ModReduceBefore<kernel::MaxPool2dOp>;
 template struct UseInitOpForPlaintextOperand<kernel::EvalChebyshevOp>;
 
 }  // namespace heir

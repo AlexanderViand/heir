@@ -70,4 +70,20 @@ def Kernel_PreparedMaxPool : Kernel_Type<"PreparedMaxPool",
   let assemblyFormat = "`<` `level` `=` $level `,` `levels_to_drop` `=` $levels_to_drop `>`";
 }
 
+def Kernel_PreparedMaxPool2d : Kernel_Type<"PreparedMaxPool2d",
+    "prepared_max_pool_2d", [PlaintextTypeInterface]> {
+  let summary = "A 2-D max pool prepared for evaluation by a backend";
+  let description = [{
+    The result of `kernel.prepare_max_pool_2d`, with the parameters of
+    `!kernel.prepared_max_pool`. It is a separate type because the backend
+    object differs: Cyclops' `MaxPool2d<word>` instead of `MaxPool<word>`.
+  }];
+
+  let parameters = (ins
+    "int64_t":$level,
+    "int64_t":$levels_to_drop
+  );
+  let assemblyFormat = "`<` `level` `=` $level `,` `levels_to_drop` `=` $levels_to_drop `>`";
+}
+
 #endif  // LIB_DIALECT_KERNEL_IR_KERNELTYPES_TD_

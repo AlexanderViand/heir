@@ -155,6 +155,109 @@ def Kernel_PrepareMaxPoolOp : Kernel_Op<"prepare_max_pool", [
   let hasVerifier = 1;
 }
 
+def Kernel_MaxPool2dOp : Kernel_Op<"max_pool_2d", [
+  Pure,
+  IncreasesMulDepthOpInterface
+]> {
+  let summary = "Max pools channel-major 2-D images in one ciphertext.";
+  let description = [{
+    The `kernel.max_pool_2d` operation is a 2-D max pool with PyTorch
+    `MaxPool2d` semantics in floor mode. The input holds `channels` images of
+    `height` x `width` values, channel-major and row-major, in the first
+    `channels * height * width` slots of one ciphertext with `num_slots`
+    slots. The output holds the `channels` pooled images of
+    `OH` x `OW` values in the same order in its first slots, and zero in the
+    other slots, where `OH = (height + 2 * padding - dilation *
+    (kernel_height - 1) - 1) / stride + 1`, and `OW` likewise.
+
+    The slots after the input can hold any values. The taps of a window
+    outside the image read `-value_bound`, which does not change a maximum.
+    The values that the windows read must lie in
+    `[-value_bound, value_bound]`.
+
+    The op lowers to one Cyclops `MaxPool2d<word>`, with the dense input
+    layout (gap 1), compact output, a padding value of `-value_bound` and the
+    output level pinned to the input level less `getLevelsToDrop()`. Cyclops
+    runs it as one MaxPool pass over all taps, or as a pass over the rows and
+    one over the columns, whichever bootstraps less. `--prepare-max-pools`
+    splits the op into `kernel.prepare_max_pool_2d` and
+    `kernel.apply_max_pool`.
+
+    As for `kernel.max_pool`, the Cheddar target attaches the level model:
+    `ReducesLevelOpInterface` and `BootstrapsInternallyOpInterface`.
+
+    Example:
+
+    ```mlir
+    %0 = kernel.max_pool_2d %ct {num_slots = 1024 : i64, channels = 4 : i64, height = 8 : i64, width = 8 : i64, kernel_height = 2 : i64, kernel_width = 2 : i64, stride = 2 : i64, value_bound = 4.0 : f64}
+        : tensor<1x1024xf32> -> tensor<1x1024xf32>
+    ```
+  }];
+
+  let arguments = (ins
+    AnyType:$input,
+    I64Attr:$num_slots,
+    I64Attr:$channels,
+    I64Attr:$height,
+    I64Attr:$width,
+    I64Attr:$kernel_height,
+    I64Attr:$kernel_width,
+    I64Attr:$stride,
+    DefaultValuedAttr<I64Attr, "0">:$padding,
+    DefaultValuedAttr<I64Attr, "1">:$dilation,
+    F64Attr:$value_bound
+  );
+
+  let results = (outs
+    AnyType:$output
+  );
+
+  let extraClassDeclaration = [{
+    ::mlir::heir::MaxPool2dShape getShape();
+  }];
+
+  let hasVerifier = 1;
+  let assemblyFormat = "$input attr-dict `:` type($input) `->` type($output)";
+}
+
+def Kernel_PrepareMaxPool2dOp : Kernel_Op<"prepare_max_pool_2d", [
+  Pure,
+  PlaintextEncodeOpInterface
+]> {
+  let summary = "Prepares a 2-D max pool for later application.";
+  let description = [{
+    Compiles the 2-D max pool that the attributes describe, with the semantics
+    of `kernel.max_pool_2d`, for an input at the level in the result type, as
+    `kernel.prepare_max_pool` does for a 1-D pool. For Cyclops, it constructs
+    a `MaxPool2d<word>` and compiles it. `kernel.apply_max_pool` applies the
+    result.
+  }];
+
+  let arguments = (ins
+    I64Attr:$num_slots,
+    I64Attr:$channels,
+    I64Attr:$height,
+    I64Attr:$width,
+    I64Attr:$kernel_height,
+    I64Attr:$kernel_width,
+    I64Attr:$stride,
+    DefaultValuedAttr<I64Attr, "0">:$padding,
+    DefaultValuedAttr<I64Attr, "1">:$dilation,
+    F64Attr:$value_bound
+  );
+
+  let results = (outs
+    Kernel_PreparedMaxPool2d:$prepared
+  );
+
+  let extraClassDeclaration = [{
+    ::mlir::heir::MaxPool2dShape getShape();
+  }];
+
+  let assemblyFormat = "attr-dict `:` type($prepared)";
+  let hasVerifier = 1;
+}
+
 def Kernel_ApplyMaxPoolOp : Kernel_Op<"apply_max_pool", [
   Pure,
   DeclareOpInterfaceMethods<ReducesLevelOpInterface, ["getLevelsToDrop", "getOperandsToReduce"]>,
@@ -162,14 +265,15 @@ def Kernel_ApplyMaxPoolOp : Kernel_Op<"apply_max_pool", [
 ]> {
   let summary = "Applies a prepared max pool to a ciphertext.";
   let description = [{
-    Evaluates a max pool prepared by `kernel.prepare_max_pool` on one
-    ciphertext. The input must be at the level in the prepared type, and the
-    output is `levels_to_drop` levels below it.
+    Evaluates a max pool prepared by `kernel.prepare_max_pool` or
+    `kernel.prepare_max_pool_2d` on one ciphertext. The input must be at the
+    level in the prepared type, and the output is `levels_to_drop` levels
+    below it.
   }];
 
   let arguments = (ins
     AnyType:$input,
-    Kernel_PreparedMaxPool:$prepared
+    AnyTypeOf<[Kernel_PreparedMaxPool, Kernel_PreparedMaxPool2d]>:$prepared
   );
 
   let results = (outs

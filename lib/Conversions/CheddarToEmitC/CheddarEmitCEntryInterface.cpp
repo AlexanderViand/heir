@@ -65,9 +65,10 @@ constexpr StringLiteral kSecretSeedType =
 
 // Shape of cheddar.evaluation_keys, as cheddar-plan-evaluation-keys writes it:
 // flat (family, rotation, level, key mode, required aux count) tuples. The
-// bounds cover the four key families and Cyclops' three key modes.
+// bounds cover the five key families (cyclops_key_family) and Cyclops' three
+// key modes.
 constexpr size_t kKeyRequestFields = 5;
-constexpr int64_t kMaxKeyFamily = 3;
+constexpr int64_t kMaxKeyFamily = 4;
 constexpr int64_t kMaxKeyMode = 2;
 
 // Name of the generated table holding the baked key list.
@@ -870,8 +871,9 @@ void addKeyRequestDefinition(OpBuilder& builder, Location loc,
   builder.setInsertionPointToStart(&function.getBody().front());
   Value result = createLocal(builder, loc, "EvaluationKeyRequest");
   if (count != 0) {
-    // One switch over the four key families. Cyclops spells each as a
-    // different method, and only two of them take a rotation index. The bare
+    // One switch over the five key families. Cyclops spells each as a
+    // different method, and only three of them take a rotation index. A raised
+    // rotation key is always level-specific, so it takes no key mode. The bare
     // `{}` are the operand placeholders; everything else is escaped.
     std::string loop =
         escapeBraces(
@@ -890,13 +892,17 @@ void addKeyRequestDefinition(OpBuilder& builder, Location loc,
         "{}" +
         escapeBraces(
             ".RequestMultiplicationKey(key.level, mode, key.num_aux); "
-            "break;\n    default: ") +
+            "break;\n    case 3: ") +
         "{}" +
         escapeBraces(
             ".RequestRotatedMultiplicationKey(key.rot_idx, key.level, "
-            "mode, key.num_aux); break;\n  }\n}");
+            "mode, key.num_aux); break;\n    default: ") +
+        "{}" +
+        escapeBraces(
+            ".RequestRaisedRotationKey(key.rot_idx, key.level, key.num_aux); "
+            "break;\n  }\n}");
     VerbatimOp::create(builder, loc, loop,
-                       ValueRange{result, result, result, result});
+                       ValueRange{result, result, result, result, result});
   }
   ReturnOp::create(builder, loc,
                    moveValue(builder, loc, result, "EvaluationKeyRequest"));

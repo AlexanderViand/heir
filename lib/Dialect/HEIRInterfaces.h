@@ -29,6 +29,10 @@ void registerPlaintextOperandInterface(DialectRegistry& registry);
 LogicalResult verifyElementwiseByOperandImpl(
     ElementwiseByOperandOpInterface op);
 
+// Calls ReducesLevelOpInterface::verifyLevelModel on each op in `root`, and
+// stops at the first failure.
+LogicalResult verifyLevelModels(Operation* root);
+
 // Folds a LimbwiseMappable operation for attributes that support
 // LimbwiseAttrInterface. `op` must be an instance of
 // LimbwiseMappableOpInterface, and the Attribute operands must be instances of

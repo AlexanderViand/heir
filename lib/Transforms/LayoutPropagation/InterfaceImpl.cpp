@@ -117,6 +117,8 @@ void registerOperandLayoutRequirementOpInterface(DialectRegistry& registry) {
     // does not reach the kernel.
     linalg::PoolingNcwMaxOp::attachInterface<
         OnlyInputNeedsLayout<linalg::PoolingNcwMaxOp>>(*ctx);
+    linalg::PoolingNchwMaxOp::attachInterface<
+        OnlyInputNeedsLayout<linalg::PoolingNchwMaxOp>>(*ctx);
   });
 }
 

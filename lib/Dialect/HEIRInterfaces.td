@@ -101,6 +101,20 @@ def ReducesLevelOpInterface : OpInterface<"ReducesLevelOpInterface"> {
         return ::llvm::cast<::mlir::heir::ReducesLevelOpInterface>(
             $_op.getOperation()).getLevelsToDrop();
       }]
+    >,
+    InterfaceMethod<
+      /*desc=*/[{
+        Emit an error and return failure when the op has no level model, for
+        example because a kernel planner rejects its shape. The other methods
+        cannot report an error, so they can stop the program for such an op.
+        A pass that can report an error calls this method first (see
+        `verifyLevelModels`).
+      }],
+      /*retTy=*/"::llvm::LogicalResult",
+      /*methodName=*/"verifyLevelModel",
+      /*args=*/(ins ),
+      /*body=*/[{}],
+      /*defaultBody=*/[{ return ::mlir::success(); }]
     >
   ];
 }

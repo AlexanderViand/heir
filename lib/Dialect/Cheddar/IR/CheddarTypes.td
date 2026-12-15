@@ -139,6 +139,15 @@ def Cheddar_MaxPool : Cheddar_Type<"MaxPool", "max_pool"> {
   let asmName = "maxpool";
 }
 
+def Cheddar_MaxPool2d : Cheddar_Type<"MaxPool2d", "max_pool_2d"> {
+  let description = [{
+    A compiled Cyclops `MaxPool2d<word>` object (Cyclops runtime only): the
+    one or two MaxPool passes of a 2-D max pool, prepared once before
+    encrypted evaluation.
+  }];
+  let asmName = "maxpool2d";
+}
+
 // Key types
 
 def Cheddar_EvalKey : Cheddar_Type<"EvalKey", "eval_key"> {

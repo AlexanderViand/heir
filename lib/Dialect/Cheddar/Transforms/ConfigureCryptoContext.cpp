@@ -78,13 +78,34 @@ SmallVector<LinearTransformKeyShape> collectLinearTransformKeyShapes(
   return shapes;
 }
 
-// One distinct prepared max pool, for Cyclops' MaxPool key planner.
+// One distinct prepared max pool, for Cyclops' MaxPool and MaxPool2d key
+// planners (see kMaxPoolKeysAttrName).
 SmallVector<DictionaryAttr> collectMaxPoolKeyShapes(ModuleOp moduleOp) {
   SmallVector<DictionaryAttr> shapes;
   llvm::SmallDenseSet<Attribute> seen;
+  moduleOp->walk([&](PrepareMaxPool2dOp op) {
+    Builder b(op.getContext());
+    auto shape = b.getDictionaryAttr({
+        b.getNamedAttr(kMaxPoolKindFieldName, b.getStringAttr(kMaxPool2dKind)),
+        b.getNamedAttr("num_slots", op.getNumSlotsAttr()),
+        b.getNamedAttr("channels", op.getChannelsAttr()),
+        b.getNamedAttr("height", op.getHeightAttr()),
+        b.getNamedAttr("width", op.getWidthAttr()),
+        b.getNamedAttr("kernel_height", op.getKernelHeightAttr()),
+        b.getNamedAttr("kernel_width", op.getKernelWidthAttr()),
+        b.getNamedAttr("stride", op.getStrideAttr()),
+        b.getNamedAttr("padding", op.getPaddingAttr()),
+        b.getNamedAttr("dilation", op.getDilationAttr()),
+        b.getNamedAttr("value_bound", op.getValueBoundAttr()),
+        b.getNamedAttr("level", op.getLevelAttr()),
+        b.getNamedAttr("level_consumption", op.getLevelConsumptionAttr()),
+    });
+    if (seen.insert(shape).second) shapes.push_back(shape);
+  });
   moduleOp->walk([&](PrepareMaxPoolOp op) {
     Builder b(op.getContext());
     auto shape = b.getDictionaryAttr({
+        b.getNamedAttr(kMaxPoolKindFieldName, b.getStringAttr(kMaxPoolKind)),
         b.getNamedAttr("num_slots", op.getNumSlotsAttr()),
         b.getNamedAttr("input_length", op.getInputLengthAttr()),
         b.getNamedAttr("window_size", op.getWindowSizeAttr()),

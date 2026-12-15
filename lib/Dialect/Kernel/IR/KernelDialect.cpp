@@ -30,8 +30,9 @@ void KernelDialect::initialize() {
       >();
   // The Cheddar target attaches the level model of kernel.max_pool, which
   // comes from the Cyclops planner (lib/Target/Cheddar/MaxPoolInterfaces.h).
-  declarePromisedInterfaces<ReducesLevelOpInterface, MaxPoolOp>();
-  declarePromisedInterfaces<BootstrapsInternallyOpInterface, MaxPoolOp>();
+  declarePromisedInterfaces<ReducesLevelOpInterface, MaxPoolOp, MaxPool2dOp>();
+  declarePromisedInterfaces<BootstrapsInternallyOpInterface, MaxPoolOp,
+                            MaxPool2dOp>();
 }
 
 }  // namespace kernel

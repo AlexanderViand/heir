@@ -101,6 +101,7 @@ std::string opaqueBufferElementName(Type t) {
   if (isa<cheddar::LinearTransformType>(t))
     return "std::shared_ptr<LinearTransform<word>>";
   if (isa<cheddar::MaxPoolType>(t)) return "std::shared_ptr<MaxPool<word>>";
+  if (isa<cheddar::MaxPool2dType>(t)) return "std::shared_ptr<MaxPool2d<word>>";
   return "";
 }
 
@@ -117,6 +118,7 @@ std::string owningHandleTypeName(Type t) {
   if (isa<cheddar::LinearTransformType>(t))
     return "std::shared_ptr<LinearTransform<word>>";
   if (isa<cheddar::MaxPoolType>(t)) return "std::shared_ptr<MaxPool<word>>";
+  if (isa<cheddar::MaxPool2dType>(t)) return "std::shared_ptr<MaxPool2d<word>>";
   return "";
 }
 
@@ -286,6 +288,9 @@ void addCheddarEmitCTypeConversions(TypeConverter& tc, MLIRContext* ctx) {
   });
   tc.addConversion([ctx](cheddar::MaxPoolType) -> Type {
     return OpaqueType::get(ctx, "std::shared_ptr<MaxPool<word>>");
+  });
+  tc.addConversion([ctx](cheddar::MaxPool2dType) -> Type {
+    return OpaqueType::get(ctx, "std::shared_ptr<MaxPool2d<word>>");
   });
   tc.addConversion(
       [ctx](IndexType) -> Type { return emitc::SizeTType::get(ctx); });
@@ -1249,6 +1254,68 @@ struct ConvertPrepareMaxPool
   }
 };
 
+// cheddar.prepare_max_pool_2d -> a compiled Cyclops MaxPool2d, as
+// ConvertPrepareMaxPool does for a 1-D pool:
+//   MaxPool2dConfig cfg; (fields from the attributes; dense input, compact
+//                         output, padding value -value_bound, output level
+//                         pinned to HEIR's plan)
+//   pool = std::make_shared<MaxPool2d<word>>(cfg, level, scale of the level);
+//   pool->Compile(cp, boot_ctx);
+struct ConvertPrepareMaxPool2d
+    : public OpConversionPattern<cheddar::PrepareMaxPool2dOp> {
+  using OpConversionPattern::OpConversionPattern;
+  LogicalResult matchAndRewrite(
+      cheddar::PrepareMaxPool2dOp op, OpAdaptor adaptor,
+      ConversionPatternRewriter& rewriter) const override {
+    if (!useCyclopsRuntime(op))
+      return op.emitOpError("requires the Cyclops runtime");
+    Location loc = op.getLoc();
+    Value ctx = adaptor.getCtx();
+    Value pool = adaptor.getOutput();
+    std::string level = std::to_string(op.getLevel());
+    std::string outLevel =
+        std::to_string(op.getLevel() - op.getLevelConsumption());
+
+    auto emit = [&](const Twine& fmt, ValueRange operands) {
+      return VerbatimOp::create(rewriter, loc,
+                                rewriter.getStringAttr(fmt.str()), operands);
+    };
+    auto field = [&](StringRef name, int64_t value) {
+      emit("_mp_cfg." + name + " = " + std::to_string(value) + ";", {});
+    };
+
+    emit("{", {});
+    emitMaxPoolContextAliases(rewriter, loc, ctx);
+    emit("MaxPool2dConfig _mp_cfg;", {});
+    field("total_slots", op.getNumSlots());
+    field("channels", op.getChannels());
+    field("height", op.getHeight());
+    field("width", op.getWidth());
+    field("kernel_height", op.getKernelHeight());
+    field("kernel_width", op.getKernelWidth());
+    field("stride", op.getStride());
+    field("padding", op.getPadding());
+    field("dilation", op.getDilation());
+    std::string valueBound = floatLit(op.getValueBoundAttr());
+    emit("_mp_cfg.value_bound = " + valueBound + ";", {});
+    emit("_mp_cfg.pad_value = -" + valueBound + ";", {});
+    emit("_mp_cfg.compact_output = true;", {});
+    emit("_mp_cfg.output_level = " + outLevel + ";", {});
+    markDestination(emit("{} = std::make_shared<MaxPool2d<word>>(_mp_cfg, " +
+                             level + ", {}->param_.GetScale(" + level + "));",
+                         ValueRange{pool, ctx}),
+                    0);
+    emit("{}->Compile(_mp_cp, _mp_bc);", {pool});
+    emit("AssertTrue({}->GetOutputLevel() == " + outLevel +
+             ", \"MaxPool2d: the output level differs from HEIR's level "
+             "model\");",
+         {pool});
+    emit("}", {});
+    rewriter.eraseOp(op);
+    return success();
+  }
+};
+
 // cheddar.apply_prepared_max_pool -> pool->EvaluateMax(cp, out, in, evk,
 // boot_ctx).
 struct ConvertApplyPreparedMaxPool
@@ -2065,9 +2132,9 @@ struct CheddarToEmitCDialectInterface : public ConvertToEmitCPatternInterface {
         ConvertEncodeConstant, ConvertDecode, ConvertHRot, ConvertHRotAdd,
         ConvertHConj, ConvertHConjAdd, ConvertLinearTransform,
         ConvertPrepareLinearTransform, ConvertApplyPreparedLinearTransform,
-        ConvertEvalPoly, ConvertPrepareMaxPool, ConvertApplyPreparedMaxPool,
-        ConvertPrepareLinearTransformKeys, ConvertGetEvkMap,
-        ConvertCreateUserInterface>(typeConverter, ctx);
+        ConvertEvalPoly, ConvertPrepareMaxPool, ConvertPrepareMaxPool2d,
+        ConvertApplyPreparedMaxPool, ConvertPrepareLinearTransformKeys,
+        ConvertGetEvkMap, ConvertCreateUserInterface>(typeConverter, ctx);
     patterns.add<ConvertMapKeyedRelinearize<cheddar::RelinearizeOp>>(
         typeConverter, ctx, "Relinearize");
     patterns.add<ConvertMapKeyedRelinearize<cheddar::RelinearizeRescaleOp>>(

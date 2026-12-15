@@ -44,11 +44,9 @@ else()
   set(runtime cyclops_client)
 endif()
 
-# Builds `name`.mlir for `slots` slots into the executable `name`_side. The
-# client compares the result with a cleartext max pool of the model's shape:
-# `channels` channels of `length` values in [`lower`, `upper`], and windows of
-# `window` with the same stride, in ceil mode.
-function(add_max_pool_model name slots channels length window lower upper)
+# Compiles `name`.mlir for `slots` slots into `name`/max_pool_<side>.{h,cpp},
+# and adds the executable `name`_side from `main` and those files.
+function(add_max_pool_executable name slots main)
   set(model "${CMAKE_CURRENT_SOURCE_DIR}/${name}.mlir")
   # Each model has its own directory, so that the generated files keep the
   # names that the main files include.
@@ -79,7 +77,7 @@ function(add_max_pool_model name slots channels length window lower upper)
   endforeach()
 
   set(target "${name}_${side}")
-  add_executable(${target} ${side}_main.cpp
+  add_executable(${target} ${main}
     "${out}/max_pool_${side}.h" "${out}/max_pool_${side}.cpp")
   # The generated unit only calls the library; optimizing it buys nothing.
   set_source_files_properties("${out}/max_pool_${side}.cpp"
@@ -87,17 +85,47 @@ function(add_max_pool_model name slots channels length window lower upper)
   target_include_directories(${target} PRIVATE
     "${out}" "${CMAKE_CURRENT_SOURCE_DIR}" "${HEIR_ROOT}/include")
   target_link_libraries(${target} PRIVATE ${runtime})
-  target_compile_definitions(${target} PRIVATE
-    MAX_POOL_CHANNELS=${channels} MAX_POOL_LENGTH=${length}
-    MAX_POOL_WINDOW=${window} MAX_POOL_LOWER=${lower}
-    MAX_POOL_UPPER=${upper})
   if(MAX_POOL_SERVER)
     target_compile_definitions(${target} PRIVATE
       DEFAULT_STREAM=cudaStreamPerThread)
   endif()
 endfunction()
 
+# A 1-D model. The client compares the result with a cleartext max pool of the
+# model's shape: `channels` channels of `length` values in [`lower`, `upper`],
+# and windows of `window` with the same stride, in ceil mode.
+function(add_max_pool_model name slots channels length window lower upper)
+  add_max_pool_executable(${name} ${slots} ${side}_main.cpp)
+  target_compile_definitions(${name}_${side} PRIVATE
+    MAX_POOL_CHANNELS=${channels} MAX_POOL_LENGTH=${length}
+    MAX_POOL_WINDOW=${window} MAX_POOL_LOWER=${lower}
+    MAX_POOL_UPPER=${upper})
+endfunction()
+
+# A 2-D model: MaxPool2d(`kernel`, `stride`, `padding`) over `channels`
+# channels of `size` x `size` values in [`lower`, `upper`]. The server is the
+# same as for a 1-D model.
+function(add_max_pool_2d_model name slots channels size kernel stride padding
+         lower upper)
+  if(MAX_POOL_SERVER)
+    set(main server_main.cpp)
+  else()
+    set(main client_main_2d.cpp)
+  endif()
+  add_max_pool_executable(${name} ${slots} ${main})
+  target_compile_definitions(${name}_${side} PRIVATE
+    MAX_POOL_CHANNELS=${channels} MAX_POOL_SIZE=${size}
+    MAX_POOL_KERNEL=${kernel} MAX_POOL_STRIDE=${stride}
+    MAX_POOL_PADDING=${padding} MAX_POOL_LOWER=${lower}
+    MAX_POOL_UPPER=${upper})
+endfunction()
+
 # A ceil-mode MaxPool1d(8) whose last window is partial (see README.md).
 add_max_pool_model(max_pool 4096 4 61 8 -3.0 5.0)
 # A MaxPool1d(2) whose windows tile the channels, in 64 slots.
 add_max_pool_model(aligned_max_pool 64 4 8 2 0.0 1.0)
+# A MaxPool2d(2) over 4 channels of 8x8 values.
+add_max_pool_2d_model(max_pool_2d 256 4 8 2 2 0 -3.0 5.0)
+# ResNet's MaxPool2d(3, stride=2, padding=1), whose windows overlap. The kernel
+# pads, so the 8x8 images fill 256 slots.
+add_max_pool_2d_model(max_pool_2d_padded 256 4 8 3 2 1 -3.0 5.0)

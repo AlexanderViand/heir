@@ -24,9 +24,33 @@ namespace kernel {
 
 namespace {
 
-// Splits one kernel.max_pool into a prepare and an apply. The levels come from
-// the LWE types, and must agree with the pool's level model.
-LogicalResult prepareMaxPool(MaxPoolOp op) {
+// The prepare op of a kernel.max_pool or a kernel.max_pool_2d.
+Operation* createPrepare(OpBuilder& builder, MaxPoolOp op, int64_t inputLevel,
+                         int64_t levelsToDrop) {
+  auto preparedType =
+      PreparedMaxPoolType::get(op.getContext(), inputLevel, levelsToDrop);
+  return PrepareMaxPoolOp::create(
+      builder, op.getLoc(), preparedType, op.getNumSlotsAttr(),
+      op.getInputLengthAttr(), op.getWindowSizeAttr(), op.getStrideAttr(),
+      op.getDilationAttr(), op.getCeilModeAttr(), op.getValueBoundAttr());
+}
+
+Operation* createPrepare(OpBuilder& builder, MaxPool2dOp op, int64_t inputLevel,
+                         int64_t levelsToDrop) {
+  auto preparedType =
+      PreparedMaxPool2dType::get(op.getContext(), inputLevel, levelsToDrop);
+  return PrepareMaxPool2dOp::create(
+      builder, op.getLoc(), preparedType, op.getNumSlotsAttr(),
+      op.getChannelsAttr(), op.getHeightAttr(), op.getWidthAttr(),
+      op.getKernelHeightAttr(), op.getKernelWidthAttr(), op.getStrideAttr(),
+      op.getPaddingAttr(), op.getDilationAttr(), op.getValueBoundAttr());
+}
+
+// Splits one kernel.max_pool or kernel.max_pool_2d into a prepare and an
+// apply. The levels come from the LWE types, and must agree with the pool's
+// level model.
+template <typename OpTy>
+LogicalResult prepareMaxPool(OpTy op) {
   auto inputType = dyn_cast<lwe::LWECiphertextType>(
       getElementTypeOrSelf(op.getInput().getType()));
   auto outputType = dyn_cast<lwe::LWECiphertextType>(
@@ -43,10 +67,11 @@ LogicalResult prepareMaxPool(MaxPoolOp op) {
   // planner (lib/Target/Cheddar/MaxPoolInterfaces.h). The Kernel dialect
   // promises the interface, so a cast without the model stops a debug build:
   // check for the model first.
-  if (!op->getName().hasInterface<ReducesLevelOpInterface>())
+  if (!op->getName().template hasInterface<ReducesLevelOpInterface>())
     return op.emitOpError(
         "has no level model; register the Cheddar max pool interfaces");
   auto levelModel = cast<ReducesLevelOpInterface>(op.getOperation());
+  if (failed(levelModel.verifyLevelModel())) return failure();
   int64_t levelsToDrop = levelModel.getLevelsToDrop();
   int64_t requiredInputLevels = levelModel.getRequiredInputLevels();
   if (inputLevel < requiredInputLevels)
@@ -58,15 +83,10 @@ LogicalResult prepareMaxPool(MaxPoolOp op) {
            << inputLevel - levelsToDrop << " but got " << outputLevel;
 
   OpBuilder builder(op);
-  auto preparedType =
-      PreparedMaxPoolType::get(op.getContext(), inputLevel, levelsToDrop);
-  auto prepare = PrepareMaxPoolOp::create(
-      builder, op.getLoc(), preparedType, op.getNumSlotsAttr(),
-      op.getInputLengthAttr(), op.getWindowSizeAttr(), op.getStrideAttr(),
-      op.getDilationAttr(), op.getCeilModeAttr(), op.getValueBoundAttr());
+  Operation* prepare = createPrepare(builder, op, inputLevel, levelsToDrop);
   auto apply =
       ApplyMaxPoolOp::create(builder, op.getLoc(), op.getOutput().getType(),
-                             op.getInput(), prepare.getPrepared());
+                             op.getInput(), prepare->getResult(0));
   // Analysis attributes (mgmt levels, debug names) describe the ciphertext
   // computation, so they move to the apply.
   apply->setDiscardableAttrs(op->getDiscardableAttrDictionary());
@@ -84,9 +104,13 @@ struct PrepareMaxPools : impl::PrepareMaxPoolsBase<PrepareMaxPools> {
     if (failed(target) || !target->has_kernel_max_pool) return;
     if (!moduleIsCKKS(module)) return;
 
-    WalkResult result = module->walk([&](MaxPoolOp op) {
-      return failed(prepareMaxPool(op)) ? WalkResult::interrupt()
-                                        : WalkResult::advance();
+    WalkResult result = module->walk([&](Operation* op) {
+      LogicalResult prepared = success();
+      if (auto pool = dyn_cast<MaxPoolOp>(op))
+        prepared = prepareMaxPool(pool);
+      else if (auto pool2d = dyn_cast<MaxPool2dOp>(op))
+        prepared = prepareMaxPool(pool2d);
+      return failed(prepared) ? WalkResult::interrupt() : WalkResult::advance();
     });
     if (result.wasInterrupted()) signalPassFailure();
   }

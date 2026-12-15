@@ -87,6 +87,61 @@ CachedRequirements computeRequirements(const MaxPoolShape& shape) {
   return {requirements, ""};
 }
 
+CachedRequirements computeRequirements2d(const MaxPool2dShape& shape) {
+  const CyclopsPlanner& planner = getCyclopsPlanner();
+  if (!planner.maxPool2dError.empty())
+    return {std::nullopt,
+            "the 2-D max pool level plan needs libcyclops_planner with the "
+            "MaxPool2d functions on the library path: " +
+                planner.maxPool2dError};
+  std::optional<cyclops_max_pool_2d_config> config =
+      toCyclopsMaxPool2dConfig(planner, shape);
+  if (!config)
+    return {std::nullopt,
+            "a field does not fit a 32-bit int, or value_bound is not "
+            "positive"};
+  char* error = nullptr;
+  auto plannerError = [&] {
+    std::string message = error ? error : "out of memory";
+    planner.cyclops_free_error(error);
+    error = nullptr;
+    return CachedRequirements{std::nullopt, message};
+  };
+
+  int minimumEnd = -1;
+  if (planner.cyclops_max_pool_2d_minimum_bootstrap_end_level(
+          &*config, &minimumEnd, &error))
+    return plannerError();
+  if (minimumEnd < 0)
+    return {std::nullopt, "no bootstrap end level up to 32 is enough"};
+  // As for a 1-D pool: the largest drop and minimum input level over the end
+  // levels, with the output level pinned (config->output_level stays -1 here,
+  // so the planner reports the natural output level).
+  MaxPoolRequirements requirements{0, 0, minimumEnd};
+  for (int end = minimumEnd; end <= kHighestEndLevel; ++end) {
+    int minimumInput = -1;
+    if (planner.cyclops_max_pool_2d_minimum_input_level(&*config, end,
+                                                        &minimumInput, &error))
+      return plannerError();
+    int fits = 0;
+    cyclops_max_pool_2d_levels levels;
+    if (minimumInput >= 0 &&
+        planner.cyclops_max_pool_2d_plan_levels(&*config, minimumInput, end,
+                                                &fits, &levels, &error))
+      return plannerError();
+    if (!fits)
+      return {std::nullopt, "no input level is enough at bootstrap end level " +
+                                std::to_string(end)};
+    requirements.levelDrop =
+        std::max(requirements.levelDrop, minimumInput - levels.output_level);
+    requirements.minimumInputLevel =
+        std::max(requirements.minimumInputLevel, minimumInput);
+  }
+  requirements.minimumBootstrapEndLevel = std::max(
+      requirements.minimumBootstrapEndLevel, requirements.minimumInputLevel);
+  return {requirements, ""};
+}
+
 }  // namespace
 
 std::optional<MaxPoolRequirements> getMaxPoolRequirements(
@@ -104,6 +159,27 @@ std::optional<MaxPoolRequirements> getMaxPoolRequirements(
   if (it == cache.end()) {
     lock.unlock();
     CachedRequirements computed = computeRequirements(shape);
+    lock.lock();
+    it = cache.try_emplace(key, std::move(computed)).first;
+  }
+  if (!it->second.requirements && error) *error = it->second.error;
+  return it->second.requirements;
+}
+
+std::optional<MaxPoolRequirements> getMaxPool2dRequirements(
+    const MaxPool2dShape& shape, std::string* error) {
+  using Key = std::tuple<int64_t, int64_t, int64_t, int64_t, int64_t, int64_t,
+                         int64_t, int64_t, int64_t, double>;
+  static std::mutex mutex;
+  static std::map<Key, CachedRequirements> cache;
+  Key key{shape.numSlots,     shape.channels,    shape.height, shape.width,
+          shape.kernelHeight, shape.kernelWidth, shape.stride, shape.padding,
+          shape.dilation,     shape.valueBound};
+  std::unique_lock<std::mutex> lock(mutex);
+  auto it = cache.find(key);
+  if (it == cache.end()) {
+    lock.unlock();
+    CachedRequirements computed = computeRequirements2d(shape);
     lock.lock();
     it = cache.try_emplace(key, std::move(computed)).first;
   }

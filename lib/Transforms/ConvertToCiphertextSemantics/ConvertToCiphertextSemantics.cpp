@@ -3930,6 +3930,54 @@ struct ConvertLinalgPoolingNcwMax
   }
 };
 
+// Lowers a 2-D max pool to one kernel.max_pool_2d over the channels in one
+// ciphertext; see the PoolingNchwMaxOp visitor in layout propagation.
+struct ConvertLinalgPoolingNchwMax
+    : public ConversionBase<linalg::PoolingNchwMaxOp> {
+ public:
+  ConvertLinalgPoolingNchwMax(
+      const ContextAwareTypeConverter& contextAwareTypeConverter,
+      MLIRContext* context)
+      : ConversionBase(contextAwareTypeConverter, context, /*benefit=*/10) {}
+
+  LogicalResult matchAndRewrite(
+      linalg::PoolingNchwMaxOp op, OpAdaptor adaptor,
+      ContextAwareConversionPatternRewriter& rewriter) const final {
+    std::string reason;
+    FailureOr<SupportedMaxPool2d> pool = getSupportedMaxPool2d(op, reason);
+    if (failed(pool)) {
+      return op.emitOpError() << "cannot lower to an FHE max pool: " << reason;
+    }
+
+    Value data = adaptor.getInputs().front();
+    auto dataType = dyn_cast<RankedTensorType>(data.getType());
+    if (!dataType || !getLayoutAttr(data)) {
+      return rewriter.notifyMatchFailure(op, "missing layout for the input");
+    }
+    Attribute layoutAttr = op->getAttr(kLayoutAttrName);
+    if (auto arrayAttr = dyn_cast_or_null<ArrayAttr>(layoutAttr)) {
+      layoutAttr = LayoutAttr::composeLayouts(arrayAttr, op.getContext());
+    }
+    if (!layoutAttr) {
+      return rewriter.notifyMatchFailure(op, "missing layout for the result");
+    }
+    Type resultType =
+        getTypeConverter()->convertType(op.getResult(0).getType(), layoutAttr);
+    if (!resultType) return failure();
+
+    MaxPool2dShape shape = pool->getKernelShape(dataType.getShape().back());
+    auto maxPoolOp = kernel::MaxPool2dOp::create(
+        rewriter, op.getLoc(), resultType, data, shape.numSlots, shape.channels,
+        shape.height, shape.width, shape.kernelHeight, shape.kernelWidth,
+        shape.stride, shape.padding, shape.dilation,
+        llvm::APFloat(shape.valueBound));
+    setMaterializedAttr(maxPoolOp);
+    maxPoolOp->setAttr(kLayoutAttrName, layoutAttr);
+    rewriter.replaceOp(op, maxPoolOp);
+    return success();
+  }
+};
+
 struct ConvertBootstrap : public ConversionBase<mgmt::BootstrapOp> {
   using ConversionBase<mgmt::BootstrapOp>::ConversionBase;
 
@@ -3990,7 +4038,8 @@ struct ConvertToCiphertextSemantics
         ConvertTensorExpandShape, ConvertTensorExtractLayout,
         ConvertTensorExtractSlice, ConvertTensorPad, ConvertTensorInsertLayout,
         ConvertTensorInsertSlice, PreserveLinalgMatvecAsLinearTransform,
-        ConvertLinalgPoolingNcwMax>(typeConverter, context);
+        ConvertLinalgPoolingNcwMax, ConvertLinalgPoolingNchwMax>(typeConverter,
+                                                                 context);
     patterns.add<ConvertLinalgMatmul, ConvertLinalgMatvecLayout,
                  ConvertLinalgConv1D, ConvertLinalgConv2D,
                  ConvertLinalgConv2DNchwFchw, ConvertLinalgConv1DNcwFcw>(

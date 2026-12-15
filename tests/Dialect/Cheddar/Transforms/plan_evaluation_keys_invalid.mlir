@@ -50,3 +50,14 @@ func.func @empty_aux_primes() attributes {cheddar.rotation_keys = array<i64>, he
   %params = cheddar.make_parameter {parameterSet = #cheddar.parameter_set<logN = 14, logScale = 30, mainPrimes = [65537], auxPrimes = []>} : !cheddar.parameter
   return
 }
+
+// -----
+
+// cheddar-configure-crypto-context gives each max pool entry its kind.
+// expected-error@+1 {{cheddar.max_pool_keys entry 0 has no kind max_pool or max_pool_2d}}
+func.func @max_pool_without_kind() attributes {cheddar.rotation_keys = array<i64>, cheddar.max_pool_keys = [{num_slots = 64 : i64, kernel_height = 2 : i64}], heir.interface = {roles = ["client.setup"]}} { return }
+
+// -----
+
+// expected-error@+1 {{cheddar.max_pool_keys entry 1 has no kind max_pool or max_pool_2d}}
+func.func @max_pool_unknown_kind() attributes {cheddar.rotation_keys = array<i64>, cheddar.max_pool_keys = [{kind = "max_pool"}, {kind = "max_pool_3d"}], heir.interface = {roles = ["client.setup"]}} { return }

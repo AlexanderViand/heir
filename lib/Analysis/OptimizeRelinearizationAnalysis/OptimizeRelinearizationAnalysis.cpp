@@ -238,7 +238,7 @@ LogicalResult OptimizeRelinearizationAnalysis::solve() {
     // result.
     if (isa<tensor_ext::RotateOp, secret::YieldOp, mgmt::ModReduceOp,
             kernel::LinearTransformOp, kernel::EvalChebyshevOp,
-            kernel::MaxPoolOp>(op)) {
+            kernel::MaxPoolOp, kernel::MaxPool2dOp>(op)) {
       requireLinear = true;
     } else {
       SmallVector<OpOperand*, 4> secretOperands;

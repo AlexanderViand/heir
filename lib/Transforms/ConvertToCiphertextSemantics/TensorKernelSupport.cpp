@@ -1,5 +1,6 @@
 #include "lib/Transforms/ConvertToCiphertextSemantics/TensorKernelSupport.h"
 
+#include "lib/Utils/MaxPoolUtils.h"
 #include "mlir/include/mlir/Dialect/Utils/StaticValueUtils.h"  // from @llvm-project
 #include "mlir/include/mlir/IR/BuiltinTypes.h"  // from @llvm-project
 #include "mlir/include/mlir/IR/Diagnostics.h"   // from @llvm-project
@@ -42,6 +43,11 @@ LogicalResult checkEncryptedPad(tensor::PadOp op) {
       }
     }
   }
+  // A -inf pad that a 2-D max pool takes as its own padding is never
+  // materialized. Before layout propagation, the IR shows it; after, layout
+  // propagation has marked it.
+  if (op->hasAttr(kMaxPoolFoldedPaddingAttrName) || isFoldedMaxPool2dPad(op))
+    return success();
   Value padding =
       cast<tensor::YieldOp>(op.getRegion().front().getTerminator()).getValue();
   if (!matchPattern(padding, m_AnyZeroFloat()) &&

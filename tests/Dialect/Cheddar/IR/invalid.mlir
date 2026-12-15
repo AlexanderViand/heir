@@ -80,3 +80,13 @@ func.func @max_pool_consumes_more_than_its_level(%ctx: !cheddar.boot_context, %d
   %0 = cheddar.prepare_max_pool %ctx, %dest {num_slots = 64 : i64, input_length = 32 : i64, window_size = 2 : i64, stride = 2 : i64, dilation = 1 : i64, ceil_mode = false, level = 2 : i64, levelConsumption = 3 : i64, value_bound = 0.5 : f64} : (!cheddar.boot_context, !pool) -> !pool
   return %0 : !pool
 }
+
+// -----
+
+// The memref form has no result to check, so the destination type must match
+// the 1-D pool that the op constructs.
+func.func @max_pool_into_2d_destination(%ctx: !cheddar.boot_context, %dest: memref<!cheddar.max_pool_2d>) {
+  // expected-error@below {{operand #1 must be}}
+  cheddar.prepare_max_pool %ctx, %dest {num_slots = 64 : i64, input_length = 32 : i64, window_size = 2 : i64, stride = 2 : i64, dilation = 1 : i64, ceil_mode = false, level = 4 : i64, levelConsumption = 3 : i64, value_bound = 0.5 : f64} : (!cheddar.boot_context, memref<!cheddar.max_pool_2d>) -> ()
+  return
+}

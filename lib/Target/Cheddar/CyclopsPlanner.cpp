@@ -20,6 +20,7 @@ const CyclopsPlanner& getCyclopsPlanner() {
     if (!library) {
       result.error = dlerror();
       result.maxPoolError = result.error;
+      result.maxPool2dError = result.error;
       return result;
     }
 #define LOAD_FUNCTION(name, errorField)                                     \
@@ -29,13 +30,18 @@ const CyclopsPlanner& getCyclopsPlanner() {
   }
 #define LOAD_REQUIRED(name) LOAD_FUNCTION(name, error)
 #define LOAD_MAX_POOL(name) LOAD_FUNCTION(name, maxPoolError)
+#define LOAD_MAX_POOL_2D(name) LOAD_FUNCTION(name, maxPool2dError)
     CYCLOPS_PLANNER_FUNCTIONS(LOAD_REQUIRED)
     CYCLOPS_PLANNER_MAX_POOL_FUNCTIONS(LOAD_MAX_POOL)
+    CYCLOPS_PLANNER_MAX_POOL_2D_FUNCTIONS(LOAD_MAX_POOL_2D)
+#undef LOAD_MAX_POOL_2D
 #undef LOAD_MAX_POOL
 #undef LOAD_REQUIRED
 #undef LOAD_FUNCTION
     if (!result.error.empty() && result.maxPoolError.empty())
       result.maxPoolError = result.error;
+    if (!result.error.empty() && result.maxPool2dError.empty())
+      result.maxPool2dError = result.error;
     return result;
   }();
   return loaded;

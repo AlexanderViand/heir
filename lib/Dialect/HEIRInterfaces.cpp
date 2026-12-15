@@ -18,6 +18,7 @@
 #include "mlir/include/mlir/IR/MLIRContext.h"            // from @llvm-project
 #include "mlir/include/mlir/IR/Operation.h"              // from @llvm-project
 #include "mlir/include/mlir/IR/Types.h"                  // from @llvm-project
+#include "mlir/include/mlir/IR/Visitors.h"               // from @llvm-project
 #include "mlir/include/mlir/Support/LLVM.h"              // from @llvm-project
 #include "mlir/include/mlir/Support/LogicalResult.h"     // from @llvm-project
 
@@ -204,6 +205,14 @@ Attribute foldLimbwise(Operation* op, ArrayRef<Attribute> operands,
   }
 
   return limbwiseAttr.assembleFromLimbs(resultType, resultLimbs);
+}
+
+LogicalResult verifyLevelModels(Operation* root) {
+  WalkResult result = root->walk([](ReducesLevelOpInterface op) {
+    return failed(op.verifyLevelModel()) ? WalkResult::interrupt()
+                                         : WalkResult::advance();
+  });
+  return failure(result.wasInterrupted());
 }
 
 }  // namespace heir

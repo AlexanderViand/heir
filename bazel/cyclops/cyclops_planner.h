@@ -1,9 +1,9 @@
 #ifndef BAZEL_CYCLOPS_CYCLOPS_PLANNER_H_
 #define BAZEL_CYCLOPS_CYCLOPS_PLANNER_H_
 
-// The functions of Cyclops' planner/include/cyclops_planner.h (at commit
-// 216cd0969ac80da93c8a12e1b2f35e9bf64f2b56), and the constants HEIR uses, for
-// loading the planner at run time.
+// The functions of Cyclops' planner/include/cyclops_planner.h at Cyclops main
+// 6caea7b8, which adds the MaxPool2d functions, and the constants HEIR uses,
+// for loading the planner at run time.
 // The constants keep Cyclops' values; the structs keep its layout.
 // header_check.py checks this copy against a Cyclops checkout or release.
 
@@ -17,6 +17,7 @@ extern "C" {
 enum { CYCLOPS_KEY_MODE_INHERIT = 0, CYCLOPS_KEY_MODE_DEFAULT = 1 };
 enum { CYCLOPS_BOOT_VARIANT_IMAGINARY_REMOVING = 1 };
 enum { CYCLOPS_RING_STANDARD = 0 };
+enum { CYCLOPS_BOOT_CIRCUIT_C2S_FIRST = 0 };
 enum {
   CYCLOPS_MOD1_COS_HK = 0,
   CYCLOPS_MOD1_COS_HK_EVEN = 1,
@@ -90,6 +91,9 @@ int cyclops_evk_request_request_multiplication_key(cyclops_evk_request* request,
 int cyclops_evk_request_request_rotated_multiplication_key(
     cyclops_evk_request* request, int rot_idx, int level, int key_mode,
     int required_num_aux, char** error);
+int cyclops_evk_request_request_raised_rotation_key(
+    cyclops_evk_request* request, int rot_idx, int level, int required_num_aux,
+    char** error);
 size_t cyclops_evk_request_keys(const cyclops_evk_request* request,
                                 cyclops_key* keys, size_t capacity);
 void cyclops_evk_request_free(cyclops_evk_request* request);
@@ -120,6 +124,19 @@ int cyclops_add_mod1_required_keys(cyclops_evk_request* request,
                                    const cyclops_mod1* mod1, int level,
                                    int log_message_ratio, int key_mode,
                                    char** error);
+
+// The secret of a ring_chain profile. HEIR does not call the function below.
+typedef struct {
+  int log_degree;
+  int hamming_weight;
+  double max_log_pq;
+} cyclops_ring_profile;
+
+int cyclops_min_ring_switch_log_degree(const cyclops_params* params, int level,
+                                       int min_log_degree,
+                                       const cyclops_ring_profile* profiles,
+                                       size_t num_profiles, int* log_degree,
+                                       char** error);
 int cyclops_expand_parameter_set(const char* parameter_set,
                                  const char* bootstrap_profile, char** expanded,
                                  char** error);
@@ -165,11 +182,62 @@ int cyclops_max_pool_plan_levels(const cyclops_max_pool_config* config,
                                  int input_level, int bootstrap_level,
                                  int* fits, cyclops_max_pool_levels* levels,
                                  char** error);
-int cyclops_add_max_pool_required_keys(
+int cyclops_add_max_pool_circuit_required_keys(
     cyclops_evk_request* request, const cyclops_params* params,
     const cyclops_max_pool_config* config, int input_level, int num_cts_levels,
     int num_stc_levels, int log_message_ratio, const cyclops_mod1* mod1,
-    int variant, int key_mode, char** error);
+    int circuit, const int32_t* bypass, size_t num_bypass_phases, int variant,
+    int key_mode, char** error);
+
+typedef struct {
+  int total_slots;
+  int channels;
+  int height;
+  int width;
+  int kernel_height;
+  int kernel_width;
+  int stride;
+  int padding;
+  int dilation;
+  int gap;
+  int physical_height;
+  int physical_width;
+  double value_bound;
+  double pad_value;
+  int strategy;
+  int output_level;
+  int max_stage_diagonals;
+  int compact_output;
+  int scaled_input;
+  int scaled_output;
+} cyclops_max_pool_2d_config;
+
+typedef struct {
+  int num_passes;
+  int min_input_level;
+  int output_level;
+  int bootstraps;
+} cyclops_max_pool_2d_levels;
+
+cyclops_max_pool_2d_config cyclops_default_max_pool_2d_config(
+    int total_slots, int channels, int height, int width, int kernel_height,
+    int kernel_width, int stride);
+int cyclops_max_pool_2d_minimum_input_level(
+    const cyclops_max_pool_2d_config* config, int bootstrap_level, int* level,
+    char** error);
+int cyclops_max_pool_2d_minimum_bootstrap_end_level(
+    const cyclops_max_pool_2d_config* config, int* level, char** error);
+int cyclops_max_pool_2d_plan_levels(const cyclops_max_pool_2d_config* config,
+                                    int input_level, int bootstrap_level,
+                                    int* fits,
+                                    cyclops_max_pool_2d_levels* levels,
+                                    char** error);
+int cyclops_add_max_pool_2d_circuit_required_keys(
+    cyclops_evk_request* request, const cyclops_params* params,
+    const cyclops_max_pool_2d_config* config, int input_level,
+    int num_cts_levels, int num_stc_levels, int log_message_ratio,
+    const cyclops_mod1* mod1, int circuit, const int32_t* bypass,
+    size_t num_bypass_phases, int variant, int key_mode, char** error);
 
 #ifdef __cplusplus
 }

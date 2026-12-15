@@ -97,7 +97,7 @@ module {
   func.func @test_prepared_max_pool(%arg0: tensor<1x!ciphertext_rlwe>) -> tensor<1x!ciphertext_rlwe> {
     // CHECK: %[[POOL:.*]] = kernel.prepare_max_pool {input_length = 512 : i64, num_slots = 512 : i64, stride = 64 : i64, value_bound = 5.000000e-01 : f64, window_size = 64 : i64} : <level = 0, levels_to_drop = 0>
     %pool = kernel.prepare_max_pool {num_slots = 512 : i64, input_length = 512 : i64, window_size = 64 : i64, stride = 64 : i64, value_bound = 0.5 : f64} : !kernel.prepared_max_pool<level = 0, levels_to_drop = 0>
-    // CHECK: kernel.apply_max_pool %arg0, %[[POOL]] : tensor<1x!{{.*}}>, <level = 0, levels_to_drop = 0> -> tensor<1x!{{.*}}>
+    // CHECK: kernel.apply_max_pool %arg0, %[[POOL]] : tensor<1x!{{.*}}>, !kernel.prepared_max_pool<level = 0, levels_to_drop = 0> -> tensor<1x!{{.*}}>
     %0 = kernel.apply_max_pool %arg0, %pool : tensor<1x!ciphertext_rlwe>, !kernel.prepared_max_pool<level = 0, levels_to_drop = 0> -> tensor<1x!ciphertext_rlwe>
     return %0 : tensor<1x!ciphertext_rlwe>
   }

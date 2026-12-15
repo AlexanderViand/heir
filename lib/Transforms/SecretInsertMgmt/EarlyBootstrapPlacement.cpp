@@ -8,6 +8,7 @@
 #include "mlir/include/mlir/Pass/Pass.h"           // from @llvm-project
 // IWYU pragma: end_keep
 
+#include "lib/Dialect/HEIRInterfaces.h"
 #include "lib/Dialect/ModuleAttributes.h"
 
 namespace mlir {
@@ -22,6 +23,11 @@ struct EarlyBootstrapPlacement
 
   void runOnOperation() override {
     if (!moduleIsCKKS(getOperation())) {
+      return;
+    }
+    // The level queries below cannot report an op without a level model.
+    if (failed(verifyLevelModels(getOperation()))) {
+      signalPassFailure();
       return;
     }
     int budget = levelBudget;

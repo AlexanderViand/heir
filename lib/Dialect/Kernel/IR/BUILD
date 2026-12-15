@@ -28,6 +28,7 @@ cc_library(
         "@heir//lib/Dialect/LWE/IR:Dialect",
         "@heir//lib/Target/CompilationTarget",
         "@heir//lib/Utils:MathUtils",
+        "@heir//lib/Utils:MaxPoolUtils",
         "@llvm-project//mlir:IR",
         "@llvm-project//mlir:InferTypeOpInterface",
         "@llvm-project//mlir:Support",

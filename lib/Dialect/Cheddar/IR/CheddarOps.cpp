@@ -276,6 +276,13 @@ LogicalResult PrepareMaxPoolOp::verify() {
   return success();
 }
 
+LogicalResult PrepareMaxPool2dOp::verify() {
+  if (getLevelConsumption() > getLevel())
+    return emitOpError() << "level consumption " << getLevelConsumption()
+                         << " exceeds the input level " << getLevel();
+  return success();
+}
+
 }  // namespace cheddar
 }  // namespace heir
 }  // namespace mlir

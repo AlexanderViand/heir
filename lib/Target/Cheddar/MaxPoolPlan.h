@@ -30,6 +30,11 @@ struct MaxPoolRequirements {
 std::optional<MaxPoolRequirements> getMaxPoolRequirements(
     const MaxPoolShape& shape, std::string* error = nullptr);
 
+// The requirements of one call of Cyclops' MaxPool2d<word>::EvaluateMax, from
+// its planner, as getMaxPoolRequirements gives them for a 1-D pool.
+std::optional<MaxPoolRequirements> getMaxPool2dRequirements(
+    const MaxPool2dShape& shape, std::string* error = nullptr);
+
 }  // namespace cheddar
 }  // namespace heir
 }  // namespace mlir

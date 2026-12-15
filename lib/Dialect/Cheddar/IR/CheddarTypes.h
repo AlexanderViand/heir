@@ -48,7 +48,13 @@ constexpr ::llvm::StringLiteral kBootstrapSlotsAttrName =
     "cheddar.bootstrap_slots";
 constexpr ::llvm::StringLiteral kLinearTransformKeysAttrName =
     "cheddar.linear_transform_keys";
+// One dictionary for each distinct prepared max pool: the attributes of its
+// prepare op, and the field kMaxPoolKindFieldName, which tells which op.
 constexpr ::llvm::StringLiteral kMaxPoolKeysAttrName = "cheddar.max_pool_keys";
+constexpr ::llvm::StringLiteral kMaxPoolKindFieldName = "kind";
+// The kinds: cheddar.prepare_max_pool and cheddar.prepare_max_pool_2d.
+constexpr ::llvm::StringLiteral kMaxPoolKind = "max_pool";
+constexpr ::llvm::StringLiteral kMaxPool2dKind = "max_pool_2d";
 
 // What cheddar-plan-evaluation-keys leaves in place of the attributes above:
 // the resolved key list, as flat (family, rot_idx, level, key_mode,

@@ -21,7 +21,7 @@
 // CHECK: func.func @maxpool1d__preprocessed
 // CHECK-NOT: ckks.bootstrap
 // CHECK-NOT: kernel.prepare_max_pool
-// CHECK: kernel.apply_max_pool %{{.*}}, %{{.*}} : tensor<1x!ct_L9>, <level = 9, levels_to_drop = 3> -> tensor<1x!ct_L6>
+// CHECK: kernel.apply_max_pool %{{.*}}, %{{.*}} : tensor<1x!ct_L9>, !kernel.prepared_max_pool<level = 9, levels_to_drop = 3> -> tensor<1x!ct_L6>
 
 // Key planning pins the output level of each pool to HEIR's level drop, and
 // checks that Cyclops' MaxPool runs from the planned input level.

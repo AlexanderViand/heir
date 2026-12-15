@@ -101,6 +101,9 @@ void makeAndRunSecretnessAndLevelSolver(Operation* top, DataFlowSolver& solver,
 LogicalResult runInsertMgmtPipeline(Operation* top,
                                     const InsertMgmtPipelineOptions& options) {
   LDBG(2) << "Starting insert-mgmt pipeline";
+  // The level queries of the pipeline cannot report an op without a level
+  // model.
+  if (failed(verifyLevelModels(top))) return failure();
   peelPlaintextIterations(top);
   LLVM_DEBUG(top->dump());
 
@@ -319,7 +322,8 @@ void insertModReduceBeforeOrAfterMult(Operation* top, bool afterMul,
       patterns.add<ModReduceBefore<arith::MulFOp>>(
           ctx, beforeMulIncludeFirstMul, top, &solver);
       patterns.add<ModReduceBefore<kernel::EvalChebyshevOp>,
-                   ModReduceBefore<kernel::MaxPoolOp>>(
+                   ModReduceBefore<kernel::MaxPoolOp>,
+                   ModReduceBefore<kernel::MaxPool2dOp>>(
           ctx, beforeMulIncludeFirstMul, top, &solver);
     }
     // includeFirstMul = false here

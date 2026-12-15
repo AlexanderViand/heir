@@ -27,7 +27,7 @@ cmake -S "$cyclops/planner" -B "$build/planner" -G Ninja \
   -DBUILD_PLANNER_TEST=OFF
 cmake --build "$build/planner" --target cyclops_planner
 
-models=(max_pool aligned_max_pool)
+models=(${MAX_POOL_MODELS:-max_pool aligned_max_pool max_pool_2d max_pool_2d_padded})
 
 configure_and_build() {
   local side=$1

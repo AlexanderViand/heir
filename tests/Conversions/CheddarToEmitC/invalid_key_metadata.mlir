@@ -56,11 +56,11 @@ module attributes {cheddar.runtime = "cyclops"} {
 
 // -----
 
-// Family 4 is outside the range of supported key families.
+// Family 5 is outside the range of supported key families.
 module attributes {cheddar.runtime = "cyclops"} {
   func.func @entry() attributes {heir.interface = {func_name = "entry", roles = ["entry", "server.evaluate"]}} { return }
-  // expected-error@+1 {{has key family 4, which is outside 0..3}}
-  func.func @bad_family() attributes {cheddar.evaluation_keys = array<i64: 4, 1, 7, 0, -1>, heir.interface = {func_name = "entry", roles = ["client.setup"]}} { return }
+  // expected-error@+1 {{has key family 5, which is outside 0..4}}
+  func.func @bad_family() attributes {cheddar.evaluation_keys = array<i64: 5, 1, 7, 0, -1>, heir.interface = {func_name = "entry", roles = ["client.setup"]}} { return }
   func.func @keygen() attributes {heir.interface = {func_name = "entry", roles = ["client.keygen"]}} { return }
   func.func @server_setup() attributes {heir.interface = {func_name = "entry", roles = ["server.setup"]}} { return }
 }

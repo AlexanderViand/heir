@@ -430,6 +430,7 @@ struct SecretToCKKS : public impl::SecretToCKKSBase<SecretToCKKS> {
         SecretGenericPlaintextDivision,
         SecretGenericOpConversion<kernel::EvalChebyshevOp>,
         SecretGenericOpConversion<kernel::MaxPoolOp>,
+        SecretGenericOpConversion<kernel::MaxPool2dOp>,
         SecretGenericOpLevelReduceConversion<ckks::LevelReduceOp>>(
         typeConverter, context);
 

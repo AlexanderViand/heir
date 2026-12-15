@@ -1,6 +1,7 @@
 # Cyclops max pool end-to-end test
 
-This test compiles two models with HEIR and runs them on Cyclops.
+This test compiles four models with HEIR and runs them on Cyclops: two 1-D max
+pools and two 2-D max pools.
 
 `max_pool.mlir` is a ceil-mode `MaxPool1d(8)` over 4 channels of 61 values in
 `[-3, 5]`, in the form that torch-mlir produces: a `-inf` pad, then
@@ -30,15 +31,34 @@ That is 0.1 for `max_pool.mlir` and 0.02 for `aligned_max_pool.mlir`. The last
 window of each channel holds only values near the lower bound, so a wrong
 padding value gives a wrong maximum.
 
+The 2-D models lower to one `kernel.max_pool_2d`, which calls Cyclops'
+`MaxPool2d` on the dense layout:
+
+- `max_pool_2d.mlir` is a `MaxPool2d(2)` over 4 channels of 8x8 values in
+  `[-3, 5]`, compiled for 256 slots, which the input fills.
+- `max_pool_2d_padded.mlir` is ResNet's `MaxPool2d(3, stride=2, padding=1)` over
+  the same input, in the form that torch-mlir produces: a `-inf` pad, then
+  `linalg.pooling_nchw_max`. Its windows overlap. `kernel.max_pool_2d` takes the
+  `-inf` pad as its own padding, and Cyclops pads with `-value_bound`. Thus the
+  ciphertext holds the 8x8 images in 256 slots, and HEIR adds no layout
+  conversion.
+
+Their client, `client_main_2d.cpp`, encrypts uniform values and compares the
+result with a cleartext `MaxPool2d`, with the same tolerance, 0.1. The server is
+the same as for the 1-D models.
+
 ## Requirements
 
 - A CUDA GPU for the server. The client needs no GPU.
-- A checkout of Cyclops f8b6b7b8 or later, which has the MaxPool functions of
-  the planner's C API, and clears the pool input slots that no window reads.
-  HEIR can give the pool a row-major input, which repeats the data in those
-  slots. heir-opt does not link the planner: it loads `libcyclops_planner` from
-  the library path. The script builds the planner from the checkout and gives it
-  to heir-opt.
+- A checkout of Cyclops main at 6caea7b8 or later. That commit adds the
+  MaxPool2d functions of the planner's C API, and the `*_circuit_required_keys`
+  key functions that HEIR calls for each pool. An older Cyclops has no pool that
+  HEIR can plan keys for. `MAX_POOL_MODELS` selects the models to run, for
+  example `MAX_POOL_MODELS="max_pool aligned_max_pool"`. Cyclops clears the pool
+  input slots that no window reads. HEIR can give the pool a row-major input,
+  which repeats the data in those slots. heir-opt does not link the planner: it
+  loads `libcyclops_planner` from the library path. The script builds the
+  planner from the checkout and gives it to heir-opt.
 - CMake 3.30 or later, Ninja, Clang with a C++20 standard library, and
   libtommath.
 
@@ -65,6 +85,11 @@ side waits for a file (default 3600 seconds).
 
 ## Known issues
 
+- HEIR lowers each max pool to one Cyclops call on one ciphertext, so the input
+  of the pool must fit in one ciphertext. HEIR does not split a larger input
+  over several ciphertexts yet, so for example ResNet-18's stem pool
+  (64x112x112) does not compile. Cyclops' `MaxPoolTiles` and `MaxPool2dTiles`
+  give such a split, with whole channels in each tile.
 - The server builds for `CUDA_ARCHITECTURES` (default `native`). With several
   GPUs in the host, `native` also targets the others, and the link fails when a
   Cyclops dependency (cuPQC) does not support one of them, for example sm_75.

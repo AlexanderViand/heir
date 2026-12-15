@@ -26,7 +26,8 @@
 // CHECK: case 0: {{.*}}.AddRequest(key.rot_idx, key.level, mode, key.num_aux);
 // CHECK: case 1: {{.*}}.RequestConjugationKey(key.level, mode, key.num_aux);
 // CHECK: case 2: {{.*}}.RequestMultiplicationKey(key.level, mode, key.num_aux);
-// CHECK: default: {{.*}}.RequestRotatedMultiplicationKey(
+// CHECK: case 3: {{.*}}.RequestRotatedMultiplicationKey(key.rot_idx, key.level, mode, key.num_aux);
+// CHECK: default: {{.*}}.RequestRaisedRotationKey(key.rot_idx, key.level, key.num_aux);
 // CHECK: PrepareRotationKey(GetKeyRequest(),
 
 !ctx = !emitc.ptr<!emitc.opaque<"Context<word>">>

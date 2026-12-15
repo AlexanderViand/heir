@@ -21,7 +21,7 @@
 
 // CHECK: func.func @split
 // CHECK: %[[POOL:.*]] = kernel.prepare_max_pool {input_length = 32 : i64, num_slots = 64 : i64, stride = 2 : i64, value_bound = 5.000000e-01 : f64, window_size = 2 : i64} : <level = 4, levels_to_drop = 3>
-// CHECK: %[[OUT:.*]] = kernel.apply_max_pool %arg0, %[[POOL]] {kernel.test} : tensor<1x!{{.*}}>, <level = 4, levels_to_drop = 3> -> tensor<1x!{{.*}}>
+// CHECK: %[[OUT:.*]] = kernel.apply_max_pool %arg0, %[[POOL]] {kernel.test} : tensor<1x!{{.*}}>, !kernel.prepared_max_pool<level = 4, levels_to_drop = 3> -> tensor<1x!{{.*}}>
 // CHECK-NOT: kernel.max_pool
 // CHECK: return %[[OUT]]
 module attributes {backend.cheddar, scheme.ckks} {

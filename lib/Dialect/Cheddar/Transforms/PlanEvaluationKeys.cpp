@@ -85,6 +85,71 @@ struct PlanEvaluationKeysPass
     : impl::CheddarPlanEvaluationKeysBase<PlanEvaluationKeysPass> {
   using CheddarPlanEvaluationKeysBase::CheddarPlanEvaluationKeysBase;
 
+  // Plans the keys of the 2-D max pool that `shape` (an entry of
+  // kMaxPoolKeysAttrName) describes, as for a 1-D pool: the pool with its
+  // output level pinned to HEIR's level drop, at this program's input and
+  // bootstrap end levels.
+  LogicalResult planMaxPool2dKeys(func::FuncOp setup, const Planner& api,
+                                  cyclops_evk_request* request,
+                                  const cyclops_params* params,
+                                  BootstrapConfigAttr bootstrapConfig,
+                                  int ratio,
+                                  const std::optional<cyclops_mod1>& mod1,
+                                  size_t index, DictionaryAttr shape) {
+    if (!api.maxPool2dError.empty()) {
+      return setup.emitOpError()
+             << "planning the keys of a 2-D max pool needs libcyclops_planner "
+                "with the MaxPool2d functions: "
+             << api.maxPool2dError;
+    }
+    auto field = [&](StringRef name) -> IntegerAttr {
+      return shape.getAs<IntegerAttr>(name);
+    };
+    auto valueBound = shape.getAs<FloatAttr>("value_bound");
+    for (StringRef name : {"num_slots", "channels", "height", "width",
+                           "kernel_height", "kernel_width", "stride", "padding",
+                           "dilation", "level", "level_consumption"}) {
+      if (!field(name) || !valueBound) {
+        return setup.emitOpError()
+               << kMaxPoolKeysAttrName << " entry " << index
+               << " is missing a field; run cheddar-configure-crypto-context "
+                  "first";
+      }
+    }
+    std::optional<cyclops_max_pool_2d_config> config = toCyclopsMaxPool2dConfig(
+        api,
+        MaxPool2dShape{field("num_slots").getInt(), field("channels").getInt(),
+                       field("height").getInt(), field("width").getInt(),
+                       field("kernel_height").getInt(),
+                       field("kernel_width").getInt(), field("stride").getInt(),
+                       field("padding").getInt(), field("dilation").getInt(),
+                       valueBound.getValueAsDouble()});
+    if (!config) {
+      return setup.emitOpError() << kMaxPoolKeysAttrName << " entry " << index
+                                 << " does not fit a Cyclops MaxPool2dConfig";
+    }
+    int level = field("level").getInt();
+    int levelConsumption = field("level_consumption").getInt();
+    config->output_level = level - levelConsumption;
+    char* error = nullptr;
+    // The emitter hard-codes the imaginary-removing variant, and its
+    // BootParameter has the default circuit and no EvalRound+ bypass.
+    if (api.cyclops_add_max_pool_2d_circuit_required_keys(
+            request, params, &*config, level, bootstrapConfig.getNumCtsLevels(),
+            bootstrapConfig.getNumStcLevels(), ratio, mod1 ? &*mod1 : nullptr,
+            CYCLOPS_BOOT_CIRCUIT_C2S_FIRST, /*bypass=*/nullptr,
+            /*num_bypass_phases=*/0, CYCLOPS_BOOT_VARIANT_IMAGINARY_REMOVING,
+            CYCLOPS_KEY_MODE_INHERIT, &error) != 0) {
+      setup.emitOpError() << "cannot plan the evaluation keys of max pool "
+                          << index << " from input level " << level
+                          << " to output level " << level - levelConsumption
+                          << ": " << (error ? error : "out of memory");
+      api.cyclops_free_error(error);
+      return failure();
+    }
+    return success();
+  }
+
   // Resolves the recorded key requirements against the runtime's own planner,
   // with a Parameter built exactly as the emitted client constructs it.
   LogicalResult plan(func::FuncOp setup, ParameterSetAttr parameterSet,
@@ -241,17 +306,27 @@ struct PlanEvaluationKeysPass
                << kMaxPoolKeysAttrName
                << " requires the bootstrap planning attributes";
       }
-      if (!api.maxPoolError.empty()) {
-        return setup.emitOpError()
-               << "planning the keys of a max pool needs libcyclops_planner "
-                  "with the MaxPool functions: "
-               << api.maxPoolError;
-      }
       for (auto [index, attr] : llvm::enumerate(maxPools)) {
         auto shape = dyn_cast<DictionaryAttr>(attr);
         auto field = [&](StringRef name) -> IntegerAttr {
           return shape ? shape.getAs<IntegerAttr>(name) : nullptr;
         };
+        // runOnOperation checked the kind.
+        if (shape.getAs<StringAttr>(kMaxPoolKindFieldName).getValue() ==
+            kMaxPool2dKind) {
+          // `failed` is the planner-call lambda here.
+          if (mlir::failed(planMaxPool2dKeys(setup, api, request.get(),
+                                             params.get(), bootstrapConfig,
+                                             ratio, mod1, index, shape)))
+            return failure();
+          continue;
+        }
+        if (!api.maxPoolError.empty()) {
+          return setup.emitOpError()
+                 << "planning the keys of a max pool needs libcyclops_planner "
+                    "with the MaxPool functions: "
+                 << api.maxPoolError;
+        }
         auto ceilMode = shape ? shape.getAs<BoolAttr>("ceil_mode") : nullptr;
         auto valueBound =
             shape ? shape.getAs<FloatAttr>("value_bound") : nullptr;
@@ -280,12 +355,14 @@ struct PlanEvaluationKeysPass
         int level = field("level").getInt();
         int levelConsumption = field("level_consumption").getInt();
         config->output_level = level - levelConsumption;
-        // The emitter hard-codes the imaginary-removing variant.
-        if (api.cyclops_add_max_pool_required_keys(
+        // The emitter hard-codes the imaginary-removing variant, and its
+        // BootParameter has the default circuit and no EvalRound+ bypass.
+        if (api.cyclops_add_max_pool_circuit_required_keys(
                 request.get(), params.get(), &*config, level,
                 bootstrapConfig.getNumCtsLevels(),
                 bootstrapConfig.getNumStcLevels(), ratio,
-                mod1 ? &*mod1 : nullptr,
+                mod1 ? &*mod1 : nullptr, CYCLOPS_BOOT_CIRCUIT_C2S_FIRST,
+                /*bypass=*/nullptr, /*num_bypass_phases=*/0,
                 CYCLOPS_BOOT_VARIANT_IMAGINARY_REMOVING,
                 CYCLOPS_KEY_MODE_INHERIT, &error) != 0) {
           setup.emitOpError() << "cannot plan the evaluation keys of max pool "
@@ -358,6 +435,20 @@ struct PlanEvaluationKeysPass
     if (setup->hasAttr(kMaxPoolKeysAttrName) && !maxPools) {
       setup.emitOpError() << kMaxPoolKeysAttrName << " must be an array";
       return signalPassFailure();
+    }
+    for (auto [index, attr] : llvm::enumerate(
+             maxPools ? maxPools.getValue() : ArrayRef<Attribute>{})) {
+      auto shape = dyn_cast<DictionaryAttr>(attr);
+      auto kind =
+          shape ? shape.getAs<StringAttr>(kMaxPoolKindFieldName) : nullptr;
+      if (!kind || (kind.getValue() != kMaxPoolKind &&
+                    kind.getValue() != kMaxPool2dKind)) {
+        setup.emitOpError()
+            << kMaxPoolKeysAttrName << " entry " << index << " has no "
+            << kMaxPoolKindFieldName << " " << kMaxPoolKind << " or "
+            << kMaxPool2dKind << "; run cheddar-configure-crypto-context first";
+        return signalPassFailure();
+      }
     }
     auto bootstrapSlots =
         setup->getAttrOfType<IntegerAttr>(kBootstrapSlotsAttrName);
