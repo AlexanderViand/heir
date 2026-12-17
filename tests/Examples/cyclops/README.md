@@ -22,6 +22,13 @@ helpers take `context.param_` and a stream and use Cyclops serialization without
 a HEIR envelope. Keys are serialized one at a time. The client retains its
 secret key.
 
+With `--scheme-to-cheddar=output-ring-switch=true`, the server can return an
+output in a smaller ring than the inputs. Both headers declare
+`OutputParameter(context, k)`, the parameter that serializes output `k` (the
+index in `EncryptedOutputs`). `writeOutputs` and `readOutputs` take a callable
+returning it in place of `context.param_`, and `forEachOutputLeaf` visits each
+output ciphertext with its index.
+
 `Evaluate` takes a `DebugSink` pointer (pass `nullptr` for none). Its checkpoint
 contains borrowed ciphertext pointers valid during the callback. The caller
 handles serialization, transport, and client-side decryption; the GPU evaluator

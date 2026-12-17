@@ -278,6 +278,11 @@ struct CheddarBackendOptions
           clEnumValN(CheddarRuntime::Cheddar, "cheddar", "Cheddar runtime"),
           clEnumValN(CheddarRuntime::Cyclops, "cyclops", "Cyclops runtime")),
       llvm::cl::init(CheddarRuntime::Cheddar)};
+  PassOptions::Option<bool> outputRingSwitch{
+      *this, "output-ring-switch",
+      llvm::cl::desc("Return CKKS results in the smallest ring their layout "
+                     "allows (ckks-output-ring-switch). Cyclops runtime only."),
+      llvm::cl::init(false)};
 };
 
 using RLWEPipelineBuilder =

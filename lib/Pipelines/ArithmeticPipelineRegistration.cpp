@@ -6,6 +6,7 @@
 #include "lib/Conversions/CheddarToEmitC/CheddarToEmitC.h"
 #include "lib/Dialect/BGV/Conversions/BGVToLWE/BGVToLWE.h"
 #include "lib/Dialect/CKKS/Transforms/CKKSToLWE.h"
+#include "lib/Dialect/CKKS/Transforms/OutputRingSwitch.h"
 #include "lib/Dialect/Cheddar/Transforms/BuildEntryInterface.h"
 #include "lib/Dialect/Cheddar/Transforms/CheddarBufferize.h"
 #include "lib/Dialect/Cheddar/Transforms/ConfigureCryptoContext.h"
@@ -775,6 +776,8 @@ CheddarBackendPipelineBuilder toCheddarPipelineBuilder() {
         .insertDebugAfterEveryOp = options.debug,
     };
     pm.addPass(lwe::createAddDebugPort(debugOptions));
+    // After the debug ports, which decrypt with the key of the scheme's ring.
+    if (options.outputRingSwitch) pm.addPass(ckks::createOutputRingSwitch());
 
     lwe::LWEToCheddarOptions loweringOptions;
     loweringOptions.enableMinKs = !useCyclops;
