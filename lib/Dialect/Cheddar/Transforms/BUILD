@@ -85,6 +85,7 @@ cc_library(
         ":plan_evaluation_keys_inc_gen",
         "@heir//lib/Dialect:ModuleAttributes",
         "@heir//lib/Dialect/Cheddar/IR:Dialect",
+        "@heir//lib/Target/Cheddar:CyclopsParams",
         "@heir//lib/Target/Cheddar:CyclopsPlanner",
         "@heir//lib/Target/Cheddar:MaxPoolCyclopsConfig",
         "@heir//lib/Utils:MaxPoolUtils",

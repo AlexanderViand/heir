@@ -28,6 +28,21 @@ cc_library(
     deps = ["@heir//bazel/cyclops:planner"],
 )
 
+# The planner's copy of a module's Cyclops parameters.
+cc_library(
+    name = "CyclopsParams",
+    srcs = ["CyclopsParams.cpp"],
+    hdrs = ["CyclopsParams.h"],
+    deps = [
+        ":CyclopsPlanner",
+        "@heir//bazel/cyclops:planner",
+        "@heir//lib/Dialect/Cheddar/IR:Dialect",
+        "@llvm-project//llvm:Support",
+        "@llvm-project//mlir:IR",
+        "@llvm-project//mlir:Support",
+    ],
+)
+
 # The Cyclops MaxPoolConfig of a kernel.max_pool.
 cc_library(
     name = "MaxPoolCyclopsConfig",
