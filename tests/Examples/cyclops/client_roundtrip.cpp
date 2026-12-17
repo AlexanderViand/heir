@@ -1,4 +1,5 @@
 #include <cmath>
+#include <cstddef>
 #include <iostream>
 #include <sstream>
 
@@ -9,10 +10,15 @@ int main() {
   auto keys = api::KeyGen(context);
   api::CleartextInputs input{api::Input0{0.125f, -0.25f, 0.5f, 0.75f}};
   auto encrypted = api::Encrypt(*context, keys.secret_key, input);
+  // The identity program returns its input; serialize it as the server
+  // serializes outputs, each with its OutputParameter.
+  auto parameterFor = [&](std::size_t k) -> const auto& {
+    return api::OutputParameter(*context, k);
+  };
   std::stringstream ciphertextWire;
-  heir::cyclops::writeValues(context->param_, encrypted, ciphertextWire);
-  auto output = heir::cyclops::readValues<api::EncryptedOutputs>(
-      context->param_, ciphertextWire);
+  heir::cyclops::writeOutputs(parameterFor, encrypted, ciphertextWire);
+  auto output = heir::cyclops::readOutputs<api::EncryptedOutputs>(
+      parameterFor, ciphertextWire);
   auto clear = api::Decrypt(*context, keys.secret_key, output);
   for (int i = 0; i < 4; ++i)
     if (!(std::abs(clear[i] - std::get<0>(input)[i]) <= 1e-4)) return 1;

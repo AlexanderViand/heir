@@ -16,6 +16,7 @@
 #include "llvm/include/llvm/ADT/SmallVector.h"          // from @llvm-project
 #include "llvm/include/llvm/ADT/StringExtras.h"         // from @llvm-project
 #include "llvm/include/llvm/ADT/StringRef.h"            // from @llvm-project
+#include "llvm/include/llvm/Support/raw_ostream.h"      // from @llvm-project
 #include "mlir/include/mlir/Conversion/FuncToEmitC/FuncToEmitC.h"  // from @llvm-project
 #include "mlir/include/mlir/Dialect/EmitC/IR/EmitC.h"   // from @llvm-project
 #include "mlir/include/mlir/Dialect/Func/IR/FuncOps.h"  // from @llvm-project
@@ -473,7 +474,8 @@ void addKeyPairClass(OpBuilder& builder, Location loc, Type storageType,
 }
 
 LogicalResult addSetupDefinition(OpBuilder& builder, Location loc,
-                                 EntryFunctions& functions) {
+                                 ModuleOp module, EntryFunctions& functions,
+                                 bool buildOutputRings) {
   OpBuilder::InsertionGuard guard(builder);
   auto* ctx = builder.getContext();
   auto function = createEmitCFunction(
@@ -482,6 +484,28 @@ LogicalResult addSetupDefinition(OpBuilder& builder, Location loc,
   builder.setInsertionPointToStart(&function.getBody().front());
   Value context = createLocal(builder, loc, "std::shared_ptr<Context>");
   callInternal(builder, loc, functions.setup, context);
+  // The server builds the context of each output ring up front, so the first
+  // evaluation does not pay for it. ringSwitch caches the lower rings by the
+  // base Cyclops context, also for a BootContext, so this warms the same cache.
+  if (buildOutputRings)
+    if (auto rings =
+            module->getAttrOfType<DictionaryAttr>(kOutputRingsAttrName))
+      if (auto degrees = rings.getAs<DenseI64ArrayAttr>(functions.entryName)) {
+        SmallVector<int64_t> distinct;
+        for (int64_t degree : degrees.asArrayRef())
+          if (degree != 0 && !llvm::is_contained(distinct, degree))
+            distinct.push_back(degree);
+        for (int64_t degree : distinct) {
+          FailureOr<std::string> ring =
+              outputRingLiteral(functions.setup, degree, /*escapeBraces=*/true);
+          if (failed(ring)) return failure();
+          VerbatimOp::create(builder, loc,
+                             "heir::cyclops::outputRingContext<::cyclops::"
+                             "Context<word>>({}->param_, " +
+                                 *ring + ");",
+                             ValueRange{context});
+        }
+      }
   Value result = moveValue(builder, loc, context, "std::shared_ptr<Context>");
   ReturnOp::create(builder, loc, result);
   return success();
@@ -516,6 +540,26 @@ LogicalResult addKeygenDefinition(OpBuilder& builder, Location loc,
                        "{}.storage->PrepareRotationKey(GetKeyRequest(), "
                        "{}->NativeSecretId());",
                        ValueRange{keyPair, function.getArgument(0)});
+  // A ring-switch key into each output ring, under that ring's secret derived
+  // from the same seed. Literal braces are doubled in a verbatim with
+  // operands.
+  if (auto rings = functions.setup->getAttrOfType<DenseI64ArrayAttr>(
+          cheddar::kOutputRingLogDegreesAttrName)) {
+    for (int64_t logDegree : rings.asArrayRef()) {
+      FailureOr<std::string> ring =
+          outputRingLiteral(functions.setup, logDegree, /*escapeBraces=*/true);
+      if (failed(ring)) return failure();
+      VerbatimOp::create(
+          builder, loc,
+          "{}.storage->PrepareRingSwitchKeys("
+          "heir::cyclops::outputRingClient<ClientContext<word>>({}->param_, "
+          "*{}.storage, " +
+              *ring +
+              ", true, ::cyclops::prng::Backend::kShake128, false), "
+              "std::vector<int>{{0});",
+          ValueRange{keyPair, function.getArgument(0), keyPair});
+    }
+  }
   for (StringRef field : {"secret_key", "public_key"}) {
     if (split && field == "public_key") continue;
     Type aliasType =
@@ -1052,6 +1096,34 @@ LogicalResult buildInterface(ModuleOp module, EntryFunctions functions,
   addTupleAlias(builder, loc, "EncryptedInputs", wrapper.fields.inputs);
   addTupleAlias(builder, loc, "EncryptedOutputs", wrapper.fields.outputs);
   if (split) {
+    // The parameter that serializes each output: the scheme's, or that of the
+    // smaller ring ckks-output-ring-switch returns it in.
+    SmallVector<int64_t> outputRings(outputNames.size(), 0);
+    if (auto rings =
+            module->getAttrOfType<DictionaryAttr>(kOutputRingsAttrName))
+      if (auto degrees = rings.getAs<DenseI64ArrayAttr>(functions.entryName))
+        for (auto [index, degree] : llvm::enumerate(degrees.asArrayRef()))
+          if (index < outputRings.size()) outputRings[index] = degree;
+    SmallVector<std::string> ringLiterals;
+    for (int64_t degree : outputRings) {
+      if (degree == 0) {
+        ringLiterals.push_back("::heir::cyclops::OutputRing{}");
+        continue;
+      }
+      FailureOr<std::string> ring =
+          outputRingLiteral(functions.setup, degree, /*escapeBraces=*/false);
+      if (failed(ring)) return failure();
+      ringLiterals.push_back(*ring);
+    }
+    emitVerbatim(builder, loc,
+                 "inline const Parameter<word>& OutputParameter(const Context& "
+                 "context, std::size_t output) { static constexpr "
+                 "::heir::cyclops::OutputRing kOutputRings[] = {" +
+                     llvm::join(ringLiterals, ", ") +
+                     "}; return output < std::size(kOutputRings) && "
+                     "kOutputRings[output].logDegree != 0 ? "
+                     "::heir::cyclops::outputRingParameter(context.param_, "
+                     "kOutputRings[output]) : context.param_; }");
     emitVerbatim(builder, loc,
                  "using EvaluationKeyRequest = ::cyclops::EvkRequest;");
     emitVerbatim(builder, loc,
@@ -1119,7 +1191,8 @@ LogicalResult buildInterface(ModuleOp module, EntryFunctions functions,
   emitVerbatim(builder, loc, "}  // namespace " + detailNamespace);
   emitVerbatim(builder, loc, "namespace " + namespaceName + " {");
 
-  if (failed(addSetupDefinition(builder, loc, functions))) return failure();
+  if (failed(addSetupDefinition(builder, loc, module, functions, server)))
+    return failure();
   if (split && client) addKeyRequestDefinition(builder, loc, functions);
   if (client && (failed(addKeygenDefinition(builder, loc, functions,
                                             keygenDestinations.front(),
@@ -1230,6 +1303,8 @@ struct CheddarEmitCEntryInterfacePass
       if (failed(buildInterface(module, *functions, runtime, wordType,
                                 extensionIncludes, side)))
         return signalPassFailure();
+    // The ring profiles are now in the emitted OutputRing literals.
+    module->removeAttr(cheddar::kRingProfilesAttrName);
     // Only the files remain; whatever no public function reaches is dropped.
     for (Operation& op :
          llvm::make_early_inc_range(module.getBody()->getOperations()))

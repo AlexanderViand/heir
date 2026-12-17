@@ -39,6 +39,11 @@ int64_t getEncodedSlotCount(Operation* moduleOp, int64_t ringCapacity);
 constexpr const static ::llvm::StringLiteral kLayoutSlotCountAttrName =
     "scheme.layout_slot_count";
 
+// Per entry function name, the log2 ring degree each result is returned in,
+// or 0 for the scheme's ring. Set by ckks-output-ring-switch.
+constexpr const static ::llvm::StringLiteral kOutputRingsAttrName =
+    "scheme.output_rings";
+
 // Returns the larger of `minSlotCount` and the slot count recorded in
 // kLayoutSlotCountAttrName on `op` or its enclosing module. Passes that pack
 // or size ciphertexts after layout-propagation use this in place of their own

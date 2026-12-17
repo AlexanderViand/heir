@@ -13,6 +13,7 @@
 !parameter = !cheddar.parameter
 !boot_context = !cheddar.boot_context
 !linear_transform = !cheddar.linear_transform
+!client_context = !cheddar.client_context
 
 // CHECK: emitc.include "heir/runtime/CheddarRuntime.h"
 // CHECK: emitc.global static @resource : !emitc.array<4xf32> = dense<[1.000000e+00, 2.000000e+00, 3.000000e+00, 4.000000e+00]>
@@ -236,6 +237,31 @@ func.func @dec_chain_slots(%enc: !encoder, %ui: !user_interface, %ct: tensor<!ci
   %dp = tensor.empty() : tensor<!plaintext>
   %pt = cheddar.decrypt %ui, %ct, %dp : (!user_interface, tensor<!ciphertext>, tensor<!plaintext>) -> tensor<!plaintext>
   %msg = cheddar.decode %enc, %pt, %dst {useSlotsApi} : (!encoder, tensor<!plaintext>, tensor<1x4xf32>) -> tensor<1x4xf32>
+  return %msg : tensor<1x4xf32>
+}
+
+// A ring switch moves the result to the output ring through the runtime.
+// CHECK: func.func @ring_switch
+// CHECK: emitc.verbatim "heir::cyclops::ringSwitch<Context<word>>(*{}, {}, {}, {}, ::heir::cyclops::OutputRing{{[{][{]}}13});"
+func.func @ring_switch(%ctx: !context, %evk: !evk_map, %ct: tensor<!ciphertext>) -> tensor<!ciphertext> {
+  %d0 = tensor.empty() : tensor<!ciphertext>
+  %r = cheddar.ring_switch %ctx, %ct, %evk, %d0 {ringLogDegree = 13 : i64} : (!context, tensor<!ciphertext>, !evk_map, tensor<!ciphertext>) -> tensor<!ciphertext>
+  return %r : tensor<!ciphertext>
+}
+
+// The client decrypts an output-ring ciphertext with that ring's client,
+// rebuilt from the secret seed, and decodes it with that ring's encoder,
+// repeating its slots to fill the message.
+// CHECK: func.func @dec_chain_output_ring
+// CHECK: emitc.verbatim "heir::cyclops::outputRingClient<ClientContext<word>>({}->param_, *{}, ::heir::cyclops::OutputRing{{[{][{]}}13}, true, ::cyclops::prng::Backend::kShake128, false).Decrypt({}, {});"
+// CHECK: emitc.call_opaque "heir::cyclops::outputRingEncoder<ClientContext<word>>"(%arg0) <args = [0 : index, #emitc.opaque<"::heir::cyclops::OutputRing{13}">]>
+// CHECK: emitc.verbatim "{}.DecodeSlots({}, {});"
+// CHECK: emitc.verbatim "for (size_t _i = 0; _i < 4; ++_i) {}[_i] = {}.at(_i % {}.size());"
+func.func @dec_chain_output_ring(%ctx: !client_context, %ui: !user_interface, %ct: tensor<!ciphertext>, %dst: tensor<1x4xf32>) -> tensor<1x4xf32> {
+  %dp = tensor.empty() : tensor<!plaintext>
+  %pt = cheddar.output_ring_decrypt %ctx, %ui, %ct, %dp {ringLogDegree = 13 : i64} : (!client_context, !user_interface, tensor<!ciphertext>, tensor<!plaintext>) -> tensor<!plaintext>
+  %enc = cheddar.get_encoder %ctx {ringLogDegree = 13 : i64} : (!client_context) -> !encoder
+  %msg = cheddar.decode %enc, %pt, %dst {useSlotsApi, cyclic} : (!encoder, tensor<!plaintext>, tensor<1x4xf32>) -> tensor<1x4xf32>
   return %msg : tensor<1x4xf32>
 }
 
