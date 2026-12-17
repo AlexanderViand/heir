@@ -51,6 +51,11 @@ namespace cheddar {
   X(cyclops_max_pool_2d_minimum_bootstrap_end_level) \
   X(cyclops_max_pool_2d_plan_levels) \
   X(cyclops_add_max_pool_2d_circuit_required_keys)
+
+// The ring-switch query, which only a newer planner has. Only
+// ckks-output-ring-switch needs it.
+#define CYCLOPS_PLANNER_RING_SWITCH_FUNCTIONS(X) \
+  X(cyclops_min_ring_switch_log_degree)
 // clang-format on
 
 struct CyclopsPlanner {
@@ -58,6 +63,7 @@ struct CyclopsPlanner {
   CYCLOPS_PLANNER_FUNCTIONS(DECLARE_FUNCTION)
   CYCLOPS_PLANNER_MAX_POOL_FUNCTIONS(DECLARE_FUNCTION)
   CYCLOPS_PLANNER_MAX_POOL_2D_FUNCTIONS(DECLARE_FUNCTION)
+  CYCLOPS_PLANNER_RING_SWITCH_FUNCTIONS(DECLARE_FUNCTION)
 #undef DECLARE_FUNCTION
   // Why loading failed; empty once every function of
   // CYCLOPS_PLANNER_FUNCTIONS is found.
@@ -68,6 +74,9 @@ struct CyclopsPlanner {
   // Why the MaxPool2d functions are not available; empty once every function
   // of CYCLOPS_PLANNER_MAX_POOL_2D_FUNCTIONS is found.
   std::string maxPool2dError;
+  // Why the ring-switch query is not available; empty once every function of
+  // CYCLOPS_PLANNER_RING_SWITCH_FUNCTIONS is found.
+  std::string ringSwitchError;
 };
 
 // The planner, loaded on the first call.

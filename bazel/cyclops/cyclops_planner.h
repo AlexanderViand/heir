@@ -125,7 +125,7 @@ int cyclops_add_mod1_required_keys(cyclops_evk_request* request,
                                    int log_message_ratio, int key_mode,
                                    char** error);
 
-// The secret of a ring_chain profile. HEIR does not call the function below.
+// The secret of a ring_chain profile.
 typedef struct {
   int log_degree;
   int hamming_weight;
