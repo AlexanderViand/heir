@@ -235,4 +235,35 @@ def CKKS_BootstrapOp : CKKS_Op<"bootstrap", [
   let assemblyFormat = "operands attr-dict `:` qualified(type($input)) `->` qualified(type($output))" ;
 }
 
+def CKKS_RingSwitchOp : CKKS_Op<"ring_switch", [ElementwiseMappable]> {
+  let summary = "Move a ciphertext to a smaller ring.";
+
+  let description = [{
+    Moves a ciphertext in `Z_Q[x]/(x^N + 1)` to `Z_Q[x]/(x^M + 1)` for a
+    smaller power of two `M = N / r`, `r <= 16`, by one key switch to the
+    smaller ring's secret embedded as `s'(x^r)`, followed by keeping every
+    `r`-th coefficient. The level, the scale and the modulus chain are
+    unchanged.
+
+    In slots, the result's slot `j` holds the average of the input's slots
+    `j, j + M/2, j + 2*M/2, ...`. The op is therefore exact only when the
+    input's slots repeat with period `M / 2`, which the producer must ensure
+    (see `ckks-output-ring-switch`).
+
+    The output type's rings carry the polynomial modulus `x^M + 1`.
+  }];
+
+  let arguments = (ins
+    LWECiphertextLike:$input
+  );
+
+  let results = (outs
+    LWECiphertextLike:$output
+  );
+
+  let hasVerifier = 1;
+
+  let assemblyFormat = "operands attr-dict `:` qualified(type($input)) `->` qualified(type($output))" ;
+}
+
 #endif  // LIB_DIALECT_CKKS_IR_CKKSOPS_TD_

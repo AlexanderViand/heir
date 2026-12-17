@@ -112,6 +112,39 @@ LWECiphertextType cloneAtLevel(LWECiphertextType inputType, int64_t level) {
       lwe::KeyAttr::get(ctx, 0), newChain);
 }
 
+int64_t getRingDegree(LWECiphertextType ctType) {
+  return ctType.getCiphertextSpace()
+      .getRing()
+      .getPolynomialModulus()
+      .getPolynomial()
+      .getDegree();
+}
+
+LWECiphertextType cloneWithRingDegree(LWECiphertextType inputType,
+                                      int64_t degree) {
+  auto* ctx = inputType.getContext();
+  // x^degree + 1
+  polynomial::IntPolynomial xnPlusOne =
+      polynomial::IntPolynomial::fromMonomials(
+          {polynomial::IntMonomial(1, degree), polynomial::IntMonomial(1, 0)})
+          .value();
+  auto polynomialModulus = polynomial::IntPolynomialAttr::get(ctx, xnPlusOne);
+  auto withModulus = [&](polynomial::RingAttr ring) {
+    return polynomial::RingAttr::get(ring.getCoefficientType(),
+                                     polynomialModulus);
+  };
+  PlaintextSpaceAttr plaintextSpace = inputType.getPlaintextSpace();
+  CiphertextSpaceAttr ciphertextSpace = inputType.getCiphertextSpace();
+  return LWECiphertextType::get(
+      ctx,
+      PlaintextSpaceAttr::get(ctx, withModulus(plaintextSpace.getRing()),
+                              plaintextSpace.getEncoding()),
+      CiphertextSpaceAttr::get(ctx, withModulus(ciphertextSpace.getRing()),
+                               ciphertextSpace.getEncryptionType(),
+                               ciphertextSpace.getSize()),
+      inputType.getKey(), inputType.getModulusChain());
+}
+
 std::optional<int64_t> getLevel(LWECiphertextType ctType) {
   auto modulusChain = ctType.getModulusChain();
   if (!modulusChain) return std::nullopt;

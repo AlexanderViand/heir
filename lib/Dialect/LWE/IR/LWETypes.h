@@ -45,6 +45,16 @@ FailureOr<LWECiphertextType> applyModReduce(LWECiphertextType inputType);
 // value.
 LWECiphertextType cloneAtLevel(LWECiphertextType inputType, int64_t level);
 
+// The degree N of the ciphertext ring Z[x]/(x^N + 1) of an RLWE ciphertext.
+int64_t getRingDegree(LWECiphertextType ctType);
+
+// Return the LWECiphertextType of the same ciphertext in the ring
+// Z[x]/(x^degree + 1): the plaintext and ciphertext rings change their
+// polynomial modulus, everything else (coefficient types, encoding, modulus
+// chain, level) stays.
+LWECiphertextType cloneWithRingDegree(LWECiphertextType inputType,
+                                      int64_t degree);
+
 // Return the level of a ciphertext type, i.e., the index of the top modulus of
 // its modulus chain. Returns nullopt for schemes that don't use a modulus
 // chain

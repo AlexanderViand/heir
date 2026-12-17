@@ -12,6 +12,7 @@
 #include "lib/Dialect/Polynomial/IR/PolynomialAttributes.h"
 #include "lib/Dialect/RNS/IR/RNSTypes.h"
 #include "lib/Parameters/CKKS/Params.h"
+#include "llvm/include/llvm/Support/MathExtras.h"     // from @llvm-project
 #include "mlir/include/mlir/IR/Builders.h"            // from @llvm-project
 #include "mlir/include/mlir/IR/BuiltinAttributes.h"   // from @llvm-project
 #include "mlir/include/mlir/IR/BuiltinOps.h"          // from @llvm-project
@@ -139,6 +140,27 @@ LogicalResult BootstrapOp::verify() {
                            << outputType.getModulusChain().getCurrent();
     }
   }
+  return success();
+}
+
+LogicalResult RingSwitchOp::verify() {
+  lwe::LWECiphertextType input = lwe::getCtTy(getInput());
+  lwe::LWECiphertextType output = lwe::getCtTy(getOutput());
+  int64_t from = lwe::getRingDegree(input);
+  int64_t to = lwe::getRingDegree(output);
+  if (to <= 0 || to >= from || from % to != 0 ||
+      !llvm::isPowerOf2_64(from / to))
+    return emitOpError() << "must move to a smaller ring whose degree divides "
+                            "the input's by a power of two, but moves from "
+                         << from << " to " << to;
+  if (llvm::Log2_64(from / to) > kMaxRingSwitchLogRatio)
+    return emitOpError() << "can shrink the ring by at most a factor of "
+                         << (int64_t{1} << kMaxRingSwitchLogRatio)
+                         << ", but shrinks it from " << from << " to " << to;
+  if (output != lwe::cloneWithRingDegree(input, to))
+    return emitOpError()
+           << "output type must equal the input type with the ring degree "
+           << to << ", but is " << output;
   return success();
 }
 
