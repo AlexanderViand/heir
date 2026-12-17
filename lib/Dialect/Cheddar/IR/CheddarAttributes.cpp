@@ -7,6 +7,7 @@
 #include "llvm/include/llvm/ADT/STLExtras.h"         // from @llvm-project
 #include "llvm/include/llvm/ADT/SmallVector.h"       // from @llvm-project
 #include "mlir/include/mlir/IR/BuiltinAttributes.h"  // from @llvm-project
+#include "mlir/include/mlir/IR/BuiltinOps.h"         // from @llvm-project
 #include "mlir/include/mlir/IR/Diagnostics.h"        // from @llvm-project
 #include "mlir/include/mlir/Support/LLVM.h"          // from @llvm-project
 
@@ -163,6 +164,30 @@ int64_t ParameterSetAttr::getDefaultEncryptionLevelOrDefault() const {
 std::pair<int64_t, int64_t> ParameterSetAttr::getAdditionalBasePair() const {
   if (DenseI64ArrayAttr base = getAdditionalBase()) return {base[0], base[1]};
   return {0, 0};
+}
+
+LogicalResult RingProfileAttr::verify(
+    function_ref<InFlightDiagnostic()> emitError, int64_t logN,
+    int64_t hammingWeight, FloatAttr maxLogPq) {
+  if (logN < 1 || logN > 62)
+    return emitError() << "logN " << logN << " is out of range";
+  if (hammingWeight < 1 || hammingWeight > (int64_t{1} << logN))
+    return emitError() << "hammingWeight " << hammingWeight
+                       << " is not in [1, 2^logN]";
+  if (!maxLogPq || maxLogPq.getValueAsDouble() <= 0.0)
+    return emitError() << "maxLogPq must be positive";
+  return success();
+}
+
+RingProfileAttr getRingProfile(Operation* op, int64_t logDegree) {
+  auto module =
+      isa<ModuleOp>(op) ? cast<ModuleOp>(op) : op->getParentOfType<ModuleOp>();
+  if (!module) return {};
+  auto profiles = module->getAttrOfType<ArrayAttr>(kRingProfilesAttrName);
+  if (!profiles) return {};
+  for (auto profile : profiles.getAsRange<RingProfileAttr>())
+    if (profile.getLogN() == logDegree) return profile;
+  return {};
 }
 
 }  // namespace cheddar

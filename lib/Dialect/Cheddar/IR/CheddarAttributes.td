@@ -113,4 +113,20 @@ def Cheddar_ParameterSetAttr
   }];
 }
 
+def Cheddar_RingProfileAttr : Cheddar_Attribute<"RingProfile", "ring_profile"> {
+  let summary = "The secret a Cyclops parameter file gives one ring of its chain";
+  let description = [{
+    One `ring_chain` profile of a Cyclops parameter file: the ring's degree
+    (`logN`), the Hamming weight of its secret and the log2(QP) budget the
+    lattice estimator was run for at that weight. A ring a result is moved to
+    by `ckks.ring_switch` gets the secret of its degree's profile.
+  }];
+  let parameters = (ins
+    "int64_t":$logN,
+    "int64_t":$hammingWeight,
+    "FloatAttr":$maxLogPq
+  );
+  let genVerifyDecl = 1;
+}
+
 #endif  // LIB_DIALECT_CHEDDAR_IR_CHEDDARATTRIBUTES_TD_

@@ -9,6 +9,7 @@
 #include "lib/Dialect/Cheddar/IR/CheddarDialect.h"
 #include "llvm/include/llvm/ADT/SmallVector.h"       // from @llvm-project
 #include "mlir/include/mlir/IR/BuiltinAttributes.h"  // from @llvm-project
+#include "mlir/include/mlir/IR/Operation.h"          // from @llvm-project
 // IWYU pragma: end_keep
 
 #define GET_ATTRDEF_CLASSES
@@ -25,6 +26,13 @@ namespace cheddar {
 constexpr ::llvm::StringLiteral kParameterSetAttrName = "cheddar.parameter_set";
 constexpr ::llvm::StringLiteral kBootstrapConfigAttrName =
     "cheddar.bootstrap_config";
+// The file's ring_chain profiles, an array of RingProfileAttr, one per degree:
+// the secrets of the smaller rings ckks-output-ring-switch may move results to.
+constexpr ::llvm::StringLiteral kRingProfilesAttrName = "cheddar.ring_profiles";
+
+// The profile of degree 2^logDegree in `op`'s module's cheddar.ring_profiles,
+// or null when the module records none for that degree.
+RingProfileAttr getRingProfile(Operation* op, int64_t logDegree);
 
 // Module attribute naming the word width of the generated C++ (32 or 64),
 // recorded by cheddar-configure-crypto-context for the EmitC entry interface.

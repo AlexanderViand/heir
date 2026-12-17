@@ -338,6 +338,18 @@ struct GenerateParamCKKS : impl::GenerateParamCKKSBase<GenerateParamCKKS> {
             profile->maxLogPq > 0.0 ? builder.getF64FloatAttr(profile->maxLogPq)
                                     : FloatAttr(),
             profile->hammingWeight, sparseHammingWeight));
+    // The secrets of the file's rings, for the smaller rings
+    // ckks-output-ring-switch may return results in. CHEDDAR files give no
+    // budget, so they record none.
+    SmallVector<Attribute> ringProfiles;
+    for (const cheddar::RingProfile& ring : file->profiles)
+      if (ring.hammingWeight > 0 && ring.maxLogPq > 0.0)
+        ringProfiles.push_back(cheddar::RingProfileAttr::get(
+            context, ring.logDegree, ring.hammingWeight,
+            builder.getF64FloatAttr(ring.maxLogPq)));
+    if (!ringProfiles.empty())
+      module->setAttr(cheddar::kRingProfilesAttrName,
+                      builder.getArrayAttr(ringProfiles));
     if (!hasBootstrap) return success();
 
     const cheddar::BootstrapConfig& boot = *file->boot;

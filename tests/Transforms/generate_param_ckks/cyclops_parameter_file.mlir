@@ -21,6 +21,7 @@
 // CHECK-SAME: maxLogPq = 1.840000e+02 : f64
 // CHECK-SAME: denseHammingWeight = 128
 // CHECK-SAME: sparseHammingWeight = 128>
+// CHECK-SAME: cheddar.ring_profiles = [#cheddar.ring_profile<logN = 13, hammingWeight = 128, maxLogPq = 1.840000e+02 : f64>, #cheddar.ring_profile<logN = 14, hammingWeight = 256, maxLogPq = 4.170000e+02 : f64>, #cheddar.ring_profile<logN = 15, hammingWeight = 512, maxLogPq = 8.650000e+02 : f64>, #cheddar.ring_profile<logN = 16, hammingWeight = 1024, maxLogPq = 1.730000e+03 : f64>]
 // CHECK-SAME: ckks.schemeParam = #ckks.scheme_param<logN = 13, Q = [{{([0-9]{15,16})}}, {{([0-9]{11})}}, {{([0-9]{11})}}], P = [{{([0-9]{9,10}(, [0-9]{9,10}){22})}}], logDefaultScale = 35
 // CHECK-SAME: encryptionTechnique = extended
 // CHECK-SAME: mgmt.top_level = 2 : i64
