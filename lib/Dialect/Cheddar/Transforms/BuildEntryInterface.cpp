@@ -179,7 +179,8 @@ class FacadeBuilder {
     if (kind == EncoderType::getMnemonic()) {
       if (!encoder)
         encoder = GetEncoderOp::create(builder, loc, EncoderType::get(ctx),
-                                       function.getArgument(0));
+                                       function.getArgument(0),
+                                       /*ringLogDegree=*/IntegerAttr{});
       return encoder;
     }
     if (kind == EvkMapType::getMnemonic()) {

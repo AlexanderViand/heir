@@ -15,6 +15,7 @@
 #include "lib/Dialect/ModuleAttributes.h"
 #include "lib/Utils/TransformUtils.h"
 #include "llvm/include/llvm/ADT/DenseMap.h"              // from @llvm-project
+#include "llvm/include/llvm/ADT/STLExtras.h"             // from @llvm-project
 #include "llvm/include/llvm/ADT/SmallVector.h"           // from @llvm-project
 #include "mlir/include/mlir/Dialect/Func/IR/FuncOps.h"   // from @llvm-project
 #include "mlir/include/mlir/Dialect/Tensor/IR/Tensor.h"  // from @llvm-project
@@ -266,6 +267,17 @@ void buildConfigureFuncs(ModuleOp moduleOp, func::FuncOp entry,
       clientSetup->setAttr(kMaxPoolKeysAttrName,
                            builder.getArrayAttr(SmallVector<Attribute>(
                                maxPoolShapes.begin(), maxPoolShapes.end())));
+    SmallVector<int64_t> outputRings;
+    moduleOp->walk([&](RingSwitchOp op) {
+      int64_t logDegree = op.getRingLogDegree();
+      if (!llvm::is_contained(outputRings, logDegree))
+        outputRings.push_back(logDegree);
+    });
+    if (!outputRings.empty()) {
+      llvm::sort(outputRings);
+      clientSetup->setAttr(kOutputRingLogDegreesAttrName,
+                           builder.getDenseI64ArrayAttr(outputRings));
+    }
     if (bootstraps) {
       clientSetup->setAttr(kBootstrapSlotsAttrName, i64(bootstrapNumSlots));
       clientSetup->setAttr(kBootstrapConfigAttrName, bootstrap);

@@ -22,6 +22,7 @@
 #include "lib/Dialect/LWE/IR/LWEOps.h"
 #include "lib/Dialect/LWE/IR/LWETypes.h"
 #include "lib/Dialect/ModuleAttributes.h"
+#include "lib/Dialect/Polynomial/IR/PolynomialAttributes.h"
 #include "lib/Dialect/Preprocessing/Conversions/Util.h"
 #include "lib/Dialect/Preprocessing/IR/PreprocessingDialect.h"
 #include "lib/Dialect/Preprocessing/IR/PreprocessingTypes.h"
@@ -164,6 +165,28 @@ FailureOr<Value> getContextualContext(Operation* op) {
       succeeded(bootCtx))
     return bootCtx;
   return getContextualArg<cheddar::ContextType>(op);
+}
+
+// The log2 degree of the smaller output ring that ckks-output-ring-switch
+// moved a ciphertext or plaintext type (or a tensor of them) to, or nullopt
+// for the scheme's own ring.
+std::optional<int64_t> getOutputRingLogDegree(Operation* op, Type type) {
+  auto module = op->getParentOfType<ModuleOp>();
+  auto schemeParam = module ? module->getAttrOfType<ckks::SchemeParamAttr>(
+                                  ckks::CKKSDialect::kSchemeParamAttrName)
+                            : nullptr;
+  if (!schemeParam) return std::nullopt;
+  Type element = getElementTypeOrSelf(type);
+  polynomial::RingAttr ring;
+  if (auto ct = dyn_cast<lwe::LWECiphertextType>(element))
+    ring = ct.getCiphertextSpace().getRing();
+  else if (auto pt = dyn_cast<lwe::LWEPlaintextType>(element))
+    ring = pt.getPlaintextSpace().getRing();
+  else
+    return std::nullopt;
+  int64_t degree = ring.getPolynomialModulus().getPolynomial().getDegree();
+  if (degree >= (int64_t{1} << schemeParam.getLogN())) return std::nullopt;
+  return static_cast<int64_t>(llvm::Log2_64(degree));
 }
 
 //===----------------------------------------------------------------------===//
@@ -462,6 +485,46 @@ struct ConvertCKKSLevelReduceOp
   }
 };
 
+struct ConvertCKKSRingSwitchOp
+    : public OpConversionPattern<ckks::RingSwitchOp> {
+  ConvertCKKSRingSwitchOp(const TypeConverter& converter, MLIRContext* context,
+                          bool useCyclopsRuntime)
+      : OpConversionPattern(converter, context),
+        useCyclopsRuntime(useCyclopsRuntime) {}
+
+  LogicalResult matchAndRewrite(
+      ckks::RingSwitchOp op, OpAdaptor adaptor,
+      ConversionPatternRewriter& rewriter) const override {
+    if (!useCyclopsRuntime)
+      return op.emitOpError("only the Cyclops runtime can switch rings");
+    // Cyclops builds the smaller ring with the level-0 prime only.
+    auto inputCtType = cast<lwe::LWECiphertextType>(
+        getElementTypeOrSelf(op.getInput().getType()));
+    if (auto chain = inputCtType.getModulusChain();
+        !chain || chain.getCurrent() != 0)
+      return op.emitOpError(
+          "the Cyclops runtime switches rings only at level 0");
+    auto ctx = getContextualContext(op.getOperation());
+    if (failed(ctx)) return ctx;
+    auto evkMap = getContextualArg<cheddar::EvkMapType>(op.getOperation());
+    if (failed(evkMap)) return evkMap;
+    auto outputCtType = cast<lwe::LWECiphertextType>(
+        getElementTypeOrSelf(op.getOutput().getType()));
+    int64_t logDegree = llvm::Log2_64(lwe::getRingDegree(outputCtType));
+    Type resultTy = typeConverter->convertType(op.getOutput().getType());
+    // SplitToLowerRing's receivers must not alias its input.
+    Value dest = makeEmptyDest(rewriter, op.getLoc(), resultTy);
+    auto result = cheddar::RingSwitchOp::create(
+        rewriter, op.getLoc(), resultTy, ctx.value(), adaptor.getInput(),
+        evkMap.value(), dest, rewriter.getI64IntegerAttr(logDegree));
+    rewriter.replaceOp(op, result);
+    return success();
+  }
+
+ private:
+  bool useCyclopsRuntime;
+};
+
 struct ConvertCKKSBootstrapOp : public OpConversionPattern<ckks::BootstrapOp> {
   using OpConversionPattern::OpConversionPattern;
   LogicalResult matchAndRewrite(
@@ -537,6 +600,16 @@ struct ConvertLWEDecryptOp : public OpConversionPattern<lwe::RLWEDecryptOp> {
     if (failed(ui)) return ui;
     Type resultTy = typeConverter->convertType(op.getOutput().getType());
     Value dest = makeEmptyDest(rewriter, op.getLoc(), resultTy);
+    if (auto logDegree = getOutputRingLogDegree(op, op.getInput().getType())) {
+      auto ctx =
+          getContextualArg<cheddar::ClientContextType>(op.getOperation());
+      if (failed(ctx)) return ctx;
+      auto result = cheddar::OutputRingDecryptOp::create(
+          rewriter, op.getLoc(), resultTy, ctx.value(), ui.value(),
+          adaptor.getInput(), dest, rewriter.getI64IntegerAttr(*logDegree));
+      rewriter.replaceOp(op, result);
+      return success();
+    }
     auto result = cheddar::DecryptOp::create(
         rewriter, op.getLoc(), resultTy, ui.value(), adaptor.getInput(), dest);
     rewriter.replaceOp(op, result);
@@ -570,14 +643,30 @@ struct ConvertLWEDecodeOp : public OpConversionPattern<lwe::RLWEDecodeOp> {
   LogicalResult matchAndRewrite(
       lwe::RLWEDecodeOp op, OpAdaptor adaptor,
       ConversionPatternRewriter& rewriter) const override {
-    auto encoder = getContextualArg<cheddar::EncoderType>(op.getOperation());
-    if (failed(encoder)) return encoder;
     auto outTy = cast<RankedTensorType>(op.getOutput().getType());
     Value dest = tensor::EmptyOp::create(
         rewriter, op.getLoc(), outTy.getShape(), outTy.getElementType());
+    if (auto logDegree = getOutputRingLogDegree(op, op.getInput().getType())) {
+      // A plaintext of an output ring decodes with that ring's encoder, and
+      // its fewer slots repeat to fill the message.
+      auto ctx =
+          getContextualArg<cheddar::ClientContextType>(op.getOperation());
+      if (failed(ctx)) return ctx;
+      Value encoder = cheddar::GetEncoderOp::create(
+          rewriter, op.getLoc(), cheddar::EncoderType::get(getContext()),
+          ctx.value(), rewriter.getI64IntegerAttr(*logDegree));
+      auto result = cheddar::DecodeOp::create(
+          rewriter, op.getLoc(), outTy, encoder, adaptor.getInput(), dest,
+          rewriter.getUnitAttr(), rewriter.getUnitAttr());
+      rewriter.replaceOp(op, result);
+      return success();
+    }
+    auto encoder = getContextualArg<cheddar::EncoderType>(op.getOperation());
+    if (failed(encoder)) return encoder;
     auto result = cheddar::DecodeOp::create(
         rewriter, op.getLoc(), outTy, encoder.value(), adaptor.getInput(), dest,
-        useCyclopsRuntime ? rewriter.getUnitAttr() : UnitAttr{});
+        useCyclopsRuntime ? rewriter.getUnitAttr() : UnitAttr{},
+        /*cyclic=*/UnitAttr{});
     rewriter.replaceOp(op, result);
     return success();
   }
@@ -1155,11 +1244,11 @@ SmallVector<Type> getDirectSupportTypes(func::FuncOp function,
     if (isa<ckks::AddOp, ckks::SubOp, ckks::MulOp, ckks::AddPlainOp,
             ckks::SubPlainOp, ckks::MulPlainOp, ckks::NegateOp,
             ckks::RelinearizeOp, ckks::RescaleOp, ckks::RotateOp,
-            ckks::LevelReduceOp, ckks::BootstrapOp, lwe::RAddOp, lwe::RSubOp,
-            lwe::RMulOp, lwe::RNegateOp, lwe::RAddPlainOp, lwe::RSubPlainOp,
-            lwe::RMulPlainOp, kernel::LinearTransformOp,
-            kernel::PrepareLinearTransformOp, kernel::ApplyLinearTransformOp,
-            kernel::EvalChebyshevOp>(op))
+            ckks::LevelReduceOp, ckks::RingSwitchOp, ckks::BootstrapOp,
+            lwe::RAddOp, lwe::RSubOp, lwe::RMulOp, lwe::RNegateOp,
+            lwe::RAddPlainOp, lwe::RSubPlainOp, lwe::RMulPlainOp,
+            kernel::LinearTransformOp, kernel::PrepareLinearTransformOp,
+            kernel::ApplyLinearTransformOp, kernel::EvalChebyshevOp>(op))
       add(ctxType);
     // Cyclops encode tags plaintexts with the context's secret.
     // In the split flow the encoding side holds a ClientContext (the GPU
@@ -1169,14 +1258,22 @@ SmallVector<Type> getDirectSupportTypes(func::FuncOp function,
     if (isa<ckks::BootstrapOp, kernel::PrepareMaxPoolOp,
             kernel::PrepareMaxPool2dOp, kernel::ApplyMaxPoolOp>(op))
       add(bootType);
-    if (isa<lwe::RLWEEncodeOp, lwe::RLWEDecodeOp>(op)) add(encoderType);
+    // An output ring's decrypt and decode derive that ring from the client
+    // context; its decode needs no encoder of the scheme's ring.
+    bool outputRing =
+        isa<lwe::RLWEDecryptOp, lwe::RLWEDecodeOp>(op) &&
+        getOutputRingLogDegree(op, op->getOperand(0).getType()).has_value();
+    if (outputRing) add(cheddar::ClientContextType::get(context));
+    if (isa<lwe::RLWEEncodeOp>(op) ||
+        (isa<lwe::RLWEDecodeOp>(op) && !outputRing))
+      add(encoderType);
     if (isa<lwe::RLWEEncryptOp, lwe::RLWEDecryptOp>(op)) add(uiType);
     // Cyclops resolves multiplication keys per level from the map.
     if (isa<ckks::RelinearizeOp>(op))
       add(useCyclopsRuntime ? mapType : keyType);
-    if (isa<ckks::RotateOp, ckks::BootstrapOp, kernel::LinearTransformOp,
-            kernel::ApplyLinearTransformOp, kernel::EvalChebyshevOp,
-            kernel::ApplyMaxPoolOp>(op))
+    if (isa<ckks::RotateOp, ckks::RingSwitchOp, ckks::BootstrapOp,
+            kernel::LinearTransformOp, kernel::ApplyLinearTransformOp,
+            kernel::EvalChebyshevOp, kernel::ApplyMaxPoolOp>(op))
       add(mapType);
     if (auto call = dyn_cast<func::CallOp>(op);
         call && isDebugPort(call.getCallee())) {
@@ -1535,7 +1632,8 @@ struct LWEToCheddar : public impl::LWEToCheddarBase<LWEToCheddar> {
                  ConvertCKKSRescaleOp, ConvertCKKSRotateOp,
                  ConvertCKKSLevelReduceOp, ConvertCKKSBootstrapOp>(
         typeConverter, context);
-    patterns.add<ConvertCKKSRelinOp>(typeConverter, context, useCyclopsRuntime);
+    patterns.add<ConvertCKKSRelinOp, ConvertCKKSRingSwitchOp>(
+        typeConverter, context, useCyclopsRuntime);
     patterns.add<ConvertRAddOp, ConvertRSubOp, ConvertRMulOp, ConvertRNegateOp,
                  ConvertRAddPlainOp, ConvertRSubPlainOp, ConvertRMulPlainOp>(
         typeConverter, context);

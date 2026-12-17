@@ -235,9 +235,14 @@ def Cheddar_PrepareBootstrapOp : Cheddar_ReadWriteDpsOp<
 def Cheddar_GetEncoderOp : Cheddar_Op<"get_encoder", [Pure]> {
   let summary = "Get the encoder from a CHEDDAR context";
   let description = [{
-    Returns a reference to the context's encoder (context->encoder_).
+    Returns a reference to the context's encoder (context->encoder_). With
+    `ringLogDegree`, returns the encoder of the output ring of degree
+    2^ringLogDegree that `cheddar.ring_switch` moves results to (Cyclops only).
   }];
-  let arguments = (ins Cheddar_AnyClientContext:$ctx);
+  let arguments = (ins
+    Cheddar_AnyClientContext:$ctx,
+    OptionalAttr<I64Attr>:$ringLogDegree
+  );
   let results = (outs Cheddar_Encoder:$encoder);
 }
 
@@ -394,13 +399,17 @@ def Cheddar_DecodeOp : Cheddar_DpsOp<"decode", [], "Value"> {
     decoded message is written into (the DPS init); the DPS interface verifier
     ties it 1:1 to the `decoded` result (same type).
     `useSlotsApi` selects Cyclops' real-message DecodeSlots(reals, pt) in
-    place of scale-snu's complex-message Decode.
+    place of scale-snu's complex-message Decode. `cyclic` repeats the decoded
+    slots to fill `value`, for a plaintext of a smaller output ring that holds
+    fewer slots than the message has values (its layout repeats with the
+    ring's slot count).
   }];
   let arguments = (ins
     Cheddar_Encoder:$encoder,
     Cheddar_PtLike:$plaintext,
     Cheddar_FloatLike:$value,
-    OptionalAttr<UnitAttr>:$useSlotsApi
+    OptionalAttr<UnitAttr>:$useSlotsApi,
+    OptionalAttr<UnitAttr>:$cyclic
   );
   let results = (outs Variadic<AnyRankedTensor>:$decoded);
 }
@@ -429,6 +438,24 @@ def Cheddar_DecryptOp : Cheddar_DpsOp<"decrypt"> {
     Cheddar_UserInterface:$ui,
     Cheddar_CtLike:$ciphertext,
     Cheddar_PtLike:$output
+  );
+  let results = (outs Cheddar_PtResult:$result);
+}
+
+def Cheddar_OutputRingDecryptOp : Cheddar_DpsOp<"output_ring_decrypt"> {
+  let summary = "Decrypt a ciphertext of a smaller output ring";
+  let description = [{
+    Decrypts a ciphertext that `cheddar.ring_switch` moved to the standard
+    ring of degree 2^ringLogDegree. The client of that ring is rebuilt from
+    `ui`'s secret seed and the output ring's parameters, derived from `ctx`'s
+    (Cyclops only). `$output` is the destination plaintext.
+  }];
+  let arguments = (ins
+    Cheddar_AnyClientContext:$ctx,
+    Cheddar_UserInterface:$ui,
+    Cheddar_CtLike:$ciphertext,
+    Cheddar_PtLike:$output,
+    I64Attr:$ringLogDegree
   );
   let results = (outs Cheddar_PtResult:$result);
 }
@@ -561,6 +588,25 @@ def Cheddar_LevelDownOp : Cheddar_DpsOp<"level_down"> {
     Cheddar_CtLike:$input,
     Cheddar_CtLike:$output,
     Builtin_IntegerAttr:$targetLevel
+  );
+  let results = (outs Cheddar_CtResult:$result);
+}
+
+def Cheddar_RingSwitchOp : Cheddar_DpsOp<"ring_switch"> {
+  let summary = "Move a ciphertext to a smaller output ring";
+  let description = [{
+    Moves a ciphertext to the standard ring of degree 2^ringLogDegree, at most
+    16 times smaller, with one key switch (Cyclops' SplitToLowerRing, keeping
+    coset 0). The output ring has the context's primes and only its level 0;
+    the input must be at level 0. The ring-switch key is looked up in
+    `evkMap`. Cyclops only.
+  }];
+  let arguments = (ins
+    Cheddar_AnyContext:$ctx,
+    Cheddar_CtLike:$input,
+    Cheddar_EvkMap:$evkMap,
+    Cheddar_CtLike:$output,
+    I64Attr:$ringLogDegree
   );
   let results = (outs Cheddar_CtResult:$result);
 }
